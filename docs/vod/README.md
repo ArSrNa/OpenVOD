@@ -48,7 +48,7 @@ flowchart LR
 9. [trial-env.md](./trial-env.md) — 体验环境启动 Runbook（用户对 Agent 说「启动一个体验环境」时执行：MySQL + RustFS 底座 + 三端起全）
 10. [player-sdk-intent.md](./player-sdk-intent.md) — 播放器 SDK 意图（范围 / 边界 / 成功标准；已实现于 `packages/player-sdk`）
 11. [player-sdk-spec.md](./player-sdk-spec.md) — 播放器 SDK 规范（公共 API / 四种鉴权 / 生命周期治理 / 测试验收 / 覆盖率与发布流水线）
-12. [delivery-policy.md](./delivery-policy.md) — 用户级分发策略设计稿（ISSUE #66；设计待确认，未实现）
+12. [delivery-policy.md](./delivery-policy.md) — 用户级分发策略设计稿（ISSUE #66；已定稿，未实现）
 
 ## 决策索引
 
@@ -75,7 +75,7 @@ flowchart LR
 | [ADR-0019](./decisions/0019-signing-mode-pluggable.md) | 资产 URL 签名方式可插拔（S3 预签名 / CDN URL 鉴权 + 自定义提供者） | 已接受（设计定稿，未实现） |
 | [ADR-0020](./decisions/0020-prisma-7-driver-adapters.md) | Prisma 7.10.1 + 驱动适配器（MySQL / SQLite 双方言） | 已接受 |
 | [ADR-0021](./decisions/0021-media-product-visibility-and-default.md) | 媒资级转码产物展示与默认产物 | 已接受 |
-| [ADR-0022](./decisions/0022-user-distribution-policy.md) | 用户级分发策略（列表范围 / 产物模板 / 字幕 / 并发） | 提议（待确认） |
+| [ADR-0022](./decisions/0022-user-distribution-policy.md) | 用户级分发策略（列表范围 / 产物模板 / 字幕 / 并发） | 已接受（未实现） |
 
 状态语义：**已接受** = 用户已拍板，或沿用仓库既有决策（开发镜像 / 前期文档）；**提议（待复核）** = 本文档给出的推荐方案，specification 前需确认。
 

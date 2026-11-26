@@ -309,10 +309,10 @@ submit 时水印内容**现读现快照**进 `transcode_jobs.template_snapshot.w
 
 `max_concurrent_sessions = 0` 表示不限；`ACTIVE → DISABLED` 会立即吊销该用户全部未过期播放会话。
 
-> **分发策略（设计待确认，未实现，[delivery-policy.md](./delivery-policy.md) / ADR-0022）**：`Users` 将增加
+> **分发策略（2026-11-26 定稿，未实现，[delivery-policy.md](./delivery-policy.md) / ADR-0022）**：`Users` 将增加
 > `concurrency_mode`（`limit` \| `unlimited`）与 `distribution_policy`（可空 JSON：`{list_scope:{mode:"all"\|"categories"\|"none", category_ids[]}, template_ids:string[]\|null, subtitles:boolean}`），
-> `PATCH /api/admin/users/{id}` 接受这两个字段（缺省 = 不修改，`null` = 恢复默认），并新增只读
-> `GET /api/admin/distribution-options`（分类树 + 转码模板清单）供表单选择。分发端按策略逐层校验，
+> `POST /api/admin/users` 与 `PATCH /api/admin/users/{id}` 都接受这两个字段（新建即可配；PATCH 缺省 = 不修改，`null` = 恢复默认），并新增只读
+> `GET /api/admin/distribution-options`（分类树 + 转码模板清单）供表单选择；用户列表返回策略摘要所需字段。分发端按策略逐层校验，
 > 新增错误码 `template_not_allowed` / `subtitle_not_allowed`（`403`）。**上述字段与端点当前尚不存在。**
 
 ---
@@ -568,7 +568,7 @@ ffprobe "$MF" && ffmpeg -i "$MF" -c copy /tmp/out.mp4     # 真播放器视角�
 | `cursor` 分页 | 未实现，`next_cursor` 恒 `null`（ADR-0010 契约留待后续） |
 | `typ=s`（分片 token） | 已定义但无路由签发 / 校验：分片走对象存储预签名直出 |
 | 登录限频 / 严格模式 | 未实现（ADR-0010 演进项） |
-| 用户级分发策略 | **未实现（设计待确认）**：`users.distribution_policy` / `concurrency_mode`、`GET /api/admin/distribution-options`、分发端列表 / 详情 / play / 清单 / 密钥 / 字幕的策略校验与 `template_not_allowed` / `subtitle_not_allowed` 错误码，见 [delivery-policy.md](./delivery-policy.md) |
+| 用户级分发策略 | **未实现（2026-11-26 定稿）**：`users.distribution_policy` / `concurrency_mode`、`GET /api/admin/distribution-options`、分发端列表 / 详情 / play / 清单 / 密钥 / 字幕的策略校验与 `template_not_allowed` / `subtitle_not_allowed` 错误码，见 [delivery-policy.md](./delivery-policy.md) |
 | 管理端 `GET /api/admin/media/{id}` | 实现未返回 contracts `MediaDetail` 声明里的 `subtitles` / `playable`（字幕另见 `/subtitles` 端点） |
 | `SUBTITLE_CONTENT_TYPE` | `text/vtt; charset=utf-8`（`@openvod/shared`） |
 | `/healthz` 之外的根路径 | 分发端走 chi 默认 404（非错误信封）；`/v1` 未注册路径返回 `404 {"error":{"code":"not_found","message":"路由不存在"}}` |

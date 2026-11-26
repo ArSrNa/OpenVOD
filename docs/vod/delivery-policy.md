@@ -1,11 +1,28 @@
 # 用户级分发策略 — 设计稿（ISSUE #66）
 
-- 日期：2026-11-17
-- 状态：**设计待确认，未实现**（本文件只定语义与落地方案，不含代码）
+- 日期：2026-11-17（2026-11-26 更新）
+- 状态：**已定稿（2026-11-26 用户拍板），未实现**（本文件只定语义与落地方案，不含代码）
 - 决策源：[ADR-0022](./decisions/0022-user-distribution-policy.md)；关联 spec.md §2.1.1 / §6.3 / §7.5、ADR-0007 / ADR-0010 / ADR-0011 / ADR-0016 / ADR-0021
-- 用法：用户拍板后，§3~§6 的规则并入 spec.md，契约与表结构按 §7 落地，实现完成后回填 intent.md 状态行
+- 用法：§3~§6 是权威规则，契约与表结构按 §7 落地，实现完成后回填 intent.md 状态行
 
 ---
+
+## 0. 2026-11-26 更新（用户复述确认）
+
+范围与 §3.2 一致，四项都在管理台「用户管理 → 分发策略」里配：
+
+| 设置 | 口径 |
+|---|---|
+| 列表范围 | 指定分类（含子孙）/ 全部 / 一条都不给 |
+| 并发数 | 沿用 `max_concurrent_sessions`，界面并入同一面板 |
+| 允许播放的转码产物 | 从转码模板取白名单（空 = 不限制） |
+| 字幕可访问性 | 可拿 / 不可拿两态（暂定） |
+
+之所以由管理端配：分发端登录靠 JWT，`sub` 就是播放端用户，策略挂用户即可「改完下一个请求生效」，不需要编进 token（§2）。
+
+SDK 侧只消费结果，不感知配置，行为约定见 §9；SDK 文档同步在 [player-sdk-intent.md](./player-sdk-intent.md) 与 [player-sdk-spec.md](./player-sdk-spec.md) §6 / §7 / §8。
+
+§6 的 A–J 已于 2026-11-26 拍板（全部按建议），结论见 §6。
 
 ## 1. 一句话
 
@@ -62,7 +79,7 @@
 | 层 | 行为 | 失败 / 命中表现 |
 |---|---|---|
 | `GET /v1/media` | 只返回 `list_scope` 允许的媒资 | `mode=none` → `200 {items: [], next_cursor: null}`（空列表是正常语义，不报错） |
-| `GET /v1/media/{id}` | 范围外 | `404 not_found`「媒资不存在」（不泄露存在性） |
+| `GET /v1/media/{id}` | 范围外 | `404 not_found`「媒资不存在」（不泄露存在性）；海报 URL 只随列表 / 详情下发，不单独签发（§6 B） |
 | `POST /v1/media/{id}/play` | 范围外 → 404；范围内但**没有任何允许的产物** → 403 | `403 forbidden`，code `template_not_allowed` |
 | 清单 / 子清单 / 密钥 | 签名 token 里的 `tpl` 必须命中策略 | `403 forbidden`（`template_not_allowed`）；`tpl=""`（旧布局）在 `template_ids` 非空时一律拒绝 |
 | `.vtt` 字幕 | `subtitles=false` | `403 forbidden`，code `subtitle_not_allowed`；`play` 不再下发轨道的 `url`（`subtitles[]` 仍返回轨道元信息，`url` 为空字符串），播放端因此不提供字幕菜单 |
@@ -90,19 +107,22 @@
 
 - `play` 多读一次 `users` 行——当前是在「需要新建会话」时才读，改为入口处读一次（点查，毫秒级）；
 - `/v1/media` 多一次 `proceed/` 前缀列举（只对**策略受限**的用户做；策略为默认的用户走原路径，零新增成本）；
-- 清单 / 密钥 / 字幕的 `tpl` 校验沿用 30s 配置刷新副本（ADR-0017 / ADR-0015），不做每请求查库；收敛上界 30s，可接受。
+- 清单 / 密钥 / 字幕的 `tpl` 校验按 `users` 行实时判定（点查，与 `play` 同一行数据），不依赖 30s 配置副本——否则「改完下一请求生效」会有 30s 空窗，旧链接仍可播放。
 
-## 6. 待确认（拍板后关闭）
+## 6. 已定（2026-11-26 用户拍板，全部按建议）
 
-| # | 问题 | 现状建议 |
+| # | 问题 | 结论 |
 |---|---|---|
-| A | `mode=categories` 是「选中分类及其子孙」还是「仅这些分类本身」 | 含子孙（与列表筛选一致，运营心智统一） |
-| B | 列表范围是否也要管 `/v1/media/{id}` 详情与海报 URL | 管。详情 404；海报 URL 只在列表 / 详情响应里出现，范围外即拿不到 |
-| C | `subtitles=false` 时 `play` 的 `subtitles[]` 返回空数组还是带 `url:""` 的轨道 | 返回带 `url:""` 的轨道（播放端能显示「本账号无字幕」而不是猜），SDK 侧按空 `url` 隐藏菜单 |
-| D | 「一套产物都不给」是否要显式模式 | v1 不做；要「不给播」用列表范围 `none` |
-| E | 策略变更是否强制吊销该用户会话 | 不吊销（下一个请求即按新策略判定，不会违反策略；吊销会打断正在看的人） |
-| F | 是否需要「策略模板 / 分组」以便批量套用 | v1 不做，逐用户配置；用户量上来再加 |
-| G | `list_scope` 是否支持按标签 | v1 只支持分类（标签未实体化，ADR-0016） |
+| A | `mode=categories` 是「选中分类及其子孙」还是「仅这些分类本身」 | **含子孙**（与列表筛选一致，运营心智统一） |
+| B | 列表范围是否也要管 `/v1/media/{id}` 详情与海报 URL | **管**。详情 404；海报 URL 只随列表 / 详情响应下发，范围外即拿不到，不单独签发 |
+| C | `subtitles=false` 时 `play` 的 `subtitles[]` 返回空数组还是带 `url:""` 的轨道 | **带 `url:""` 的轨道**（播放端能显示「本账号无字幕」而不是猜），SDK 侧过滤空 `url` 轨道 |
+| D | 「一套产物都不给」是否要显式模式 | **v1 不做**；要「不给播」用列表范围 `none` |
+| E | 策略变更是否强制吊销该用户会话 | **不吊销**（下一个请求即按新策略判定；吊销会打断正在看的人） |
+| F | 是否需要「策略模板 / 分组」以便批量套用 | **v1 不做**，逐用户配置 |
+| G | `list_scope` 是否支持按标签 | **v1 只支持分类**（标签未实体化，ADR-0016） |
+| H | 新建用户时能否直接配策略 | **能**，新建与编辑共用同一份表单与字段校验，避免「建完再改一次」 |
+| I | 用户列表是否显示策略摘要 | **显示**（列表范围 / 模板数 / 字幕开关 / 并发模式），否则看不出谁被限制 |
+| J | 受限用户拉列表时是否额外探测产物 | **做**，只对策略受限用户列举 `proceed/` 前缀（§5），默认用户零新增成本 |
 
 ## 7. 落地清单（实现时按此顺序）
 
@@ -114,7 +134,7 @@
 
 ### 7.2 契约
 
-- `packages/contracts`：`DistributionPolicySchema`（判别联合 + 归一化前置处理）、`UserDTO.distribution_policy` / `concurrency_mode`、`UpdateUserRequest` 增可选字段、`DistributionOptionsResponse`（分类树扁平行 + 转码模板列表）；
+- `packages/contracts`：`DistributionPolicySchema`（判别联合 + 归一化前置处理）、`UserDTO.distribution_policy` / `concurrency_mode`、`CreateUserRequest` / `UpdateUserRequest` 各增可选字段（新建即可配策略，§6 H）、`DistributionOptionsResponse`（分类树扁平行 + 转码模板列表）；
 - 新增错误码 `template_not_allowed` / `subtitle_not_allowed` 到 `@openvod/shared ERROR_CODES`，Go `internal/contracts` 手工对齐；
 - **不进 Go 生成清单**：策略 DTO 仅管理端消费（与用户组同规则，spec.md §7.8）；分发端在 Go 侧手写解析 + 单测。
 
@@ -133,7 +153,9 @@
 - `apps/admin/src/lib/users.ts`：DTO 映射与更新逻辑新增两字段（`distribution_policy` 传 `null` = 恢复默认）；
 - `PATCH /api/admin/users/{id}` 审 extended：detail 带策略摘要（分类 ID 列表 / 模板数 / 字幕开关 / 并发模式）；
 - 新增 `GET /api/admin/distribution-options`：分类树（含路径）、转码模板列表（id / name），供表单选择，只读；
-- `UsersManager.tsx`：新增「分发策略」抽屉 / 弹窗——列表范围（全部 / 指定分类多选 TreeSelect / 不允许任何媒资三态）、允许播放的转码产物（多选，空 = 全部）、字幕可访问性（开关）、并发（不限 / 上限数值），保存前做失效引用标红。
+- `UsersManager.tsx`：新增「分发策略」抽屉 / 弹窗——列表范围（全部 / 指定分类多选 TreeSelect / 不允许任何媒资三态）、允许播放的转码产物（多选，空 = 全部）、字幕可访问性（开关）、并发（不限 / 上限数值），保存前做失效引用标红；
+- **新建用户即带策略**（§6 H）：新建弹窗复用同一份策略表单，`POST /api/admin/users` 接受同样字段；
+- **列表摘要列**（§6 I）：用户列表显示列表范围 / 模板数 / 字幕开关 / 并发模式，受限用户可直接看出来，不用逐个点开。
 
 ### 7.5 文档回填（实现完成后）
 
@@ -151,4 +173,24 @@
 5. 字幕关闭：`play` 的 `subtitles[].url` 为空、`.vtt` 直连 → `403 subtitle_not_allowed`；
 6. 并发：`concurrency_mode=unlimited` 时列值不生效；`limit` 时超限 `409 session_limit`；
 7. 策略写坏（非法 JSON / 失效分类 ID）：播放不中断，按 §3.2 归一化降级；
-8. `task db:parity`、`bun test`、`go -C apps/delivery test ./...`、CI 门禁全绿。
+8. 新建用户时直接配策略，列表 / 详情响应即带该策略；用户列表能看到策略摘要；
+9. `task db:parity`、`bun test`、`go -C apps/delivery test ./...`、CI 门禁全绿。
+
+## 9. SDK 侧影响（2026-11-26 补充）
+
+SDK 不知道自己被配了什么策略，也不做客户端过滤——只看服务端返回，结果原样透出。
+
+| 场景 | 观察结果 | SDK / 宿主处理 |
+|---|---|---|
+| 列表范围 `none` | `GET /v1/media` → `200 {items: [], next_cursor: null}` | 正常空态，不当错误、不重试 |
+| 详情 / play 越界 | `404 not_found` | 按「媒资不存在」处置，不回退、不重试 |
+| 产物被策略排除 | `templates[]` 只含允许项；显式 `template_id` → `403 template_not_allowed` | 清晰度菜单按 `templates[]` 渲染；该码不触发自动重签（重签结果不变） |
+| 策略收紧后的旧签名链接 | 清单 / 密钥 / `.vtt` → `403`（token 的 `tpl` 不在白名单） | `refresh()` 一次仍 403 即按终止错误上抛，不进重签循环 |
+| 字幕关闭 | `subtitles[].url` 为空字符串；`.vtt` → `403 subtitle_not_allowed` | 空 `url` 视为无字幕，SDK 过滤该轨道、宿主不显示菜单 |
+| 并发 `unlimited` | 不再出现 `409 session_limit` | SDK 无需改动 |
+
+约束：
+
+1. `listMedia` / `getMedia` / `play` 的结果不做二次过滤与策略缓存，避免与服务端语义漂移；
+2. 新增 `template_not_allowed` / `subtitle_not_allowed` 进 `ErrorCode` 契约与 SDK `describeError` 文案表（SDK 单测要求覆盖全错误码）；
+3. 策略变更不吊销会话（§6 E），SDK 不需要额外分支——最多下一次请求拿不到内容。

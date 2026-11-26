@@ -75,6 +75,19 @@ sdk.on("playback:refreshed", (e) => {
 await handle.switchTemplate(templateId);
 ```
 
+## 分发策略对 SDK 的影响（2026-11-26 需求补充）
+
+策略配置挪到管理端「用户管理 → 分发策略」（列表范围 / 允许的转码模板 / 字幕可访问性 / 并发），由分发端强制，见 ADR-0022 与 [delivery-policy.md](./delivery-policy.md)。SDK 侧口径：
+
+- **不感知配置**：SDK 不读策略、不做客户端过滤，`listMedia` / `getMedia` / `play` 结果原样透出；
+- **空列表是正常结果**：列表范围为「一条都不给」时 `listMedia()` 返回空页，不抛错；
+- **越界即 404**：`getMedia` / `play` 对范围外媒资返回 `404 not_found`，按「不存在」处置，不回退重试；
+- **产物按 `templates[]` 渲染**：被策略排除的模板不出现；显式切换 → `403 template_not_allowed`，不触发自动重签；
+- **字幕**：`subtitles[].url` 为空即无权限，SDK 视为无轨道；`.vtt` 直连 `403 subtitle_not_allowed`；
+- **并发**：`concurrency_mode=unlimited` 时不再出现 `409 session_limit`，SDK 无需分支。
+
+**状态：需求已确认，随 ADR-0022 实现（未开始）。** 落地细节见 [delivery-policy.md](./delivery-policy.md) §9；spec 侧语义在 [player-sdk-spec.md](./player-sdk-spec.md) §6 / §7 / §8。
+
 ## 非目标（v1 明确不做）
 
 - Android / iOS / Flutter / 小程序 SDK 包（v1 仅 TS/Web；跨端移植以 spec 的协议层行为为蓝本，后续再议）；

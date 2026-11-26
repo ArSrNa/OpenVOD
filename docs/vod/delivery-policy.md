@@ -1,11 +1,28 @@
 # 用户级分发策略 — 设计稿（ISSUE #66）
 
-- 日期：2026-11-17
-- 状态：**设计待确认，未实现**（本文件只定语义与落地方案，不含代码）
+- 日期：2026-11-17（2026-11-26 更新）
+- 状态：**需求已确认，未实现**（本文件只定语义与落地方案，不含代码）
 - 决策源：[ADR-0022](./decisions/0022-user-distribution-policy.md)；关联 spec.md §2.1.1 / §6.3 / §7.5、ADR-0007 / ADR-0010 / ADR-0011 / ADR-0016 / ADR-0021
 - 用法：用户拍板后，§3~§6 的规则并入 spec.md，契约与表结构按 §7 落地，实现完成后回填 intent.md 状态行
 
 ---
+
+## 0. 2026-11-26 更新（用户复述确认）
+
+范围与 §3.2 一致，四项都在管理台「用户管理 → 分发策略」里配：
+
+| 设置 | 口径 |
+|---|---|
+| 列表范围 | 指定分类（含子孙）/ 全部 / 一条都不给 |
+| 并发数 | 沿用 `max_concurrent_sessions`，界面并入同一面板 |
+| 允许播放的转码产物 | 从转码模板取白名单（空 = 不限制） |
+| 字幕可访问性 | 可拿 / 不可拿两态（暂定） |
+
+之所以由管理端配：分发端登录靠 JWT，`sub` 就是播放端用户，策略挂用户即可「改完下一个请求生效」，不需要编进 token（§2）。
+
+SDK 侧只消费结果，不感知配置，行为约定见 §9；SDK 文档同步在 [player-sdk-intent.md](./player-sdk-intent.md) 与 [player-sdk-spec.md](./player-sdk-spec.md) §6 / §7 / §8。
+
+§6 的 A–G 仍未拍板，实现前需关闭。
 
 ## 1. 一句话
 
@@ -152,3 +169,22 @@
 6. 并发：`concurrency_mode=unlimited` 时列值不生效；`limit` 时超限 `409 session_limit`；
 7. 策略写坏（非法 JSON / 失效分类 ID）：播放不中断，按 §3.2 归一化降级；
 8. `task db:parity`、`bun test`、`go -C apps/delivery test ./...`、CI 门禁全绿。
+
+## 9. SDK 侧影响（2026-11-26 补充）
+
+SDK 不知道自己被配了什么策略，也不做客户端过滤——只看服务端返回，结果原样透出。
+
+| 场景 | 观察结果 | SDK / 宿主处理 |
+|---|---|---|
+| 列表范围 `none` | `GET /v1/media` → `200 {items: [], next_cursor: null}` | 正常空态，不当错误、不重试 |
+| 详情 / play 越界 | `404 not_found` | 按「媒资不存在」处置，不回退、不重试 |
+| 产物被策略排除 | `templates[]` 只含允许项；显式 `template_id` → `403 template_not_allowed` | 清晰度菜单按 `templates[]` 渲染；该码不触发自动重签（重签结果不变） |
+| 策略收紧后的旧签名链接 | 清单 / 密钥 / `.vtt` → `403`（token 的 `tpl` 不在白名单） | `refresh()` 一次仍 403 即按终止错误上抛，不进重签循环 |
+| 字幕关闭 | `subtitles[].url` 为空字符串；`.vtt` → `403 subtitle_not_allowed` | 空 `url` 视为无字幕，SDK 过滤该轨道、宿主不显示菜单 |
+| 并发 `unlimited` | 不再出现 `409 session_limit` | SDK 无需改动 |
+
+约束：
+
+1. `listMedia` / `getMedia` / `play` 的结果不做二次过滤与策略缓存，避免与服务端语义漂移；
+2. 新增 `template_not_allowed` / `subtitle_not_allowed` 进 `ErrorCode` 契约与 SDK `describeError` 文案表（SDK 单测要求覆盖全错误码）；
+3. 策略变更不吊销会话（§6 E），SDK 不需要额外分支——最多下一次请求拿不到内容。

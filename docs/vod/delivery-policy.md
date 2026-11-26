@@ -1,7 +1,7 @@
 # 用户级分发策略 — 设计稿（ISSUE #66）
 
 - 日期：2026-11-17（2026-11-26 更新）
-- 状态：**已定稿（2026-11-26 用户拍板），未实现**（本文件只定语义与落地方案，不含代码）
+- 状态：**已实现（2026-11-26）**；语义以此为准，实现位置见 §7.0
 - 决策源：[ADR-0022](./decisions/0022-user-distribution-policy.md)；关联 spec.md §2.1.1 / §6.3 / §7.5、ADR-0007 / ADR-0010 / ADR-0011 / ADR-0016 / ADR-0021
 - 用法：§3~§6 是权威规则，契约与表结构按 §7 落地，实现完成后回填 intent.md 状态行
 
@@ -124,7 +124,17 @@ SDK 侧只消费结果，不感知配置，行为约定见 §9；SDK 文档同�
 | I | 用户列表是否显示策略摘要 | **显示**（列表范围 / 模板数 / 字幕开关 / 并发模式），否则看不出谁被限制 |
 | J | 受限用户拉列表时是否额外探测产物 | **做**，只对策略受限用户列举 `proceed/` 前缀（§5），默认用户零新增成本 |
 
-## 7. 落地清单（实现时按此顺序）
+## 7. 落地清单
+
+### 7.0 实现位置（2026-11-26）
+
+| 层 | 文件 |
+|---|---|
+| 数据 | 两份 schema 的 `users.concurrency_mode` / `distribution_policy`；迁移 `packages/db/prisma/migrations/20261126120000_user_distribution_policy` |
+| 契约 | `packages/contracts`（`DistributionPolicy` / `UserDTO` / `CreateUserRequest` / `UpdateUserRequest` / `DistributionOptionsResponse`）、`@openvod/shared ERROR_CODES`、Go `internal/contracts/ErrorEnvelope.go`；用户组不进 Go 生成清单 |
+| 分发端 | `internal/server/distribution_policy.go`（解析 / 分类闭包 / 模板判定）、`server.go`（`userScope` / `mediaHasAllowedProduct` / `templateAllowedForSession`）、`internal/store`（users 两列、`media.category_id`、`media_categories`、`SessionUserPolicy`） |
+| 管理端 | `src/lib/users.ts`、`/api/admin/users`、`/api/admin/distribution-options`、`UsersManager.tsx` |
+| 测试 | `distribution_policy_test.go`、`store_sqlite_test.go`、`apps/admin/test/users.test.ts` |
 
 ### 7.1 数据层
 
@@ -153,7 +163,7 @@ SDK 侧只消费结果，不感知配置，行为约定见 §9；SDK 文档同�
 - `apps/admin/src/lib/users.ts`：DTO 映射与更新逻辑新增两字段（`distribution_policy` 传 `null` = 恢复默认）；
 - `PATCH /api/admin/users/{id}` 审 extended：detail 带策略摘要（分类 ID 列表 / 模板数 / 字幕开关 / 并发模式）；
 - 新增 `GET /api/admin/distribution-options`：分类树（含路径）、转码模板列表（id / name），供表单选择，只读；
-- `UsersManager.tsx`：新增「分发策略」抽屉 / 弹窗——列表范围（全部 / 指定分类多选 TreeSelect / 不允许任何媒资三态）、允许播放的转码产物（多选，空 = 全部）、字幕可访问性（开关）、并发（不限 / 上限数值），保存前做失效引用标红；
+- `UsersManager.tsx`：新增「分发策略」抽屉 / 弹窗——列表范围（全部 / 指定分类多选 TreeSelect / 不允许任何媒资三态）、允许播放的转码产物（多选，空 = 全部）、字幕可访问性（开关）、并发（不限 / 上限数值）；选项来自 `/api/admin/distribution-options`，已删除的分类 / 模板不会出现在候选里；
 - **新建用户即带策略**（§6 H）：新建弹窗复用同一份策略表单，`POST /api/admin/users` 接受同样字段；
 - **列表摘要列**（§6 I）：用户列表显示列表范围 / 模板数 / 字幕开关 / 并发模式，受限用户可直接看出来，不用逐个点开。
 
@@ -194,3 +204,12 @@ SDK 不知道自己被配了什么策略，也不做客户端过滤——只看�
 1. `listMedia` / `getMedia` / `play` 的结果不做二次过滤与策略缓存，避免与服务端语义漂移；
 2. 新增 `template_not_allowed` / `subtitle_not_allowed` 进 `ErrorCode` 契约与 SDK `describeError` 文案表（SDK 单测要求覆盖全错误码）；
 3. 策略变更不吊销会话（§6 E），SDK 不需要额外分支——最多下一次请求拿不到内容。
+
+## 10. 实现备注（2026-11-26）
+
+- **字幕 token 增加 `uid`**：共享字幕 token 原来是跨用户稳定的，但 `subtitles=false` 需要在 `.vtt` 端点按账号判定，token 载荷因此加 `uid`（`{ver, typ, mid, sid, uid, exp, kid}`，为空时整体缺失）。老 token 无 `uid` → 只依赖签发侧（不再追溯）；跨语言向量的既有用例不含 `uid`，签名输入不变。代价：字幕 URL 不再跨用户一致，CDN 缓存按用户隔离（同一用户跨会话仍稳定）。
+- **清单 / 密钥多一次 JOIN**：token 只带 `sid`，模板白名单要靠 `SessionUserPolicy`（`playback_sessions JOIN users`）反查一次，点查毫秒级；顺带完成会话有效性校验。
+- **密钥 URL 带 `tpl`**：密钥请求原来没有模板维度，现在 `/key?t=…&tpl=…`；策略受限用户请求不带 `tpl` 的旧链接会 403（本来也该失效）。
+- **列表过滤在 `LIMIT` 之后**：受限用户单页条数可能少于 `limit`，不额外补页；策略受限才做产物探测，默认用户零新增成本。
+- **分类树加载失败按不可见处理**：策略为 `categories` 且分类表查询失败时，宁可列表为空也不放开（与 §4 的不对称容错一致）。
+- **失效引用**：分类 / 模板被删后，策略里残留的 ID 由分发端忽略（分类闭包只收现存节点，模板白名单只是不再命中），管理端表单只列出仍存在的项，不会再把失效 ID 写回去。

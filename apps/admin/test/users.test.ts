@@ -17,6 +17,7 @@ import {
   listUsers,
   resetUserPassword,
   revokeUserSessions,
+  summarizePolicy,
   updateUser,
   type UserDeps,
   type UserRow,
@@ -32,6 +33,8 @@ function makeRow(over: Partial<UserRow> = {}): UserRow {
     displayName: null,
     status: "ACTIVE",
     maxConcurrentSessions: 0,
+    concurrencyMode: "limit",
+    distributionPolicy: null,
     lastLoginAt: null,
     createdAt: NOW,
     updatedAt: NOW,
@@ -66,6 +69,8 @@ function makeDeps(over: Partial<UserDeps> = {}) {
         displayName: data.displayName ?? null,
         status: data.status ?? "ACTIVE",
         maxConcurrentSessions: data.maxConcurrentSessions ?? 0,
+        concurrencyMode: data.concurrencyMode ?? "limit",
+        distributionPolicy: data.distributionPolicy ?? null,
       });
       rows.push(row);
       sessionCounts[row.id] = 0;
@@ -81,6 +86,8 @@ function makeDeps(over: Partial<UserDeps> = {}) {
         ...(data.maxConcurrentSessions !== undefined
           ? { maxConcurrentSessions: data.maxConcurrentSessions }
           : {}),
+        ...(data.concurrencyMode !== undefined ? { concurrencyMode: data.concurrencyMode } : {}),
+        ...(data.distributionPolicy !== undefined ? { distributionPolicy: data.distributionPolicy } : {}),
       });
       return row;
     },
@@ -139,6 +146,8 @@ describe("createUser", () => {
       displayName: "鲍勃",
       status: "ACTIVE",
       maxConcurrentSessions: 0,
+      concurrencyMode: "limit",
+      distributionPolicy: null,
     });
     // 新用户没有会话，DTO 不回显 password_hash
     expect(dto.active_sessions).toBe(0);
@@ -329,5 +338,59 @@ describe("list & get", () => {
   it("详情：不存在 → 404", async () => {
     const { deps } = makeDeps();
     await expectUserError(getUser("nope", deps), 404);
+  });
+});
+
+// ---- 分发策略（ADR-0022）----
+
+describe("distribution policy", () => {
+  it("新建即可配策略与并发模式，DTO 原样返回", async () => {
+    const { deps } = makeDeps();
+    const policy = {
+      list_scope: { mode: "categories" as const, category_ids: ["c1"] },
+      template_ids: ["t1"],
+      subtitles: false,
+    };
+    const user = await createUser(
+      {
+        username: "bob",
+        password: "password123",
+        concurrency_mode: "unlimited",
+        distribution_policy: policy,
+      },
+      deps,
+    );
+    expect(user.concurrency_mode).toBe("unlimited");
+    expect(user.distribution_policy).toEqual(policy);
+  });
+
+  it("未填策略 = NULL（全部最宽松），并发模式默认 limit", async () => {
+    const { deps } = makeDeps();
+    const user = await createUser({ username: "bob", password: "password123" }, deps);
+    expect(user.distribution_policy).toBeNull();
+    expect(user.concurrency_mode).toBe("limit");
+  });
+
+  it("PATCH 传 null = 恢复默认；非法策略 → 400", async () => {
+    const { deps, rows } = makeDeps();
+    rows[0].distributionPolicy = { template_ids: ["t1"] };
+    const result = await updateUser("u1", { distribution_policy: null }, deps);
+    expect(result.user.distribution_policy).toBeNull();
+
+    await expectUserError(
+      updateUser("u1", { distribution_policy: { list_scope: { mode: "weird" } } }, deps),
+      400,
+    );
+  });
+
+  it("审计摘要只留形状与数量", () => {
+    expect(summarizePolicy(null)).toBeNull();
+    expect(
+      summarizePolicy({
+        list_scope: { mode: "categories", category_ids: ["c1", "c2"] },
+        template_ids: ["t1"],
+        subtitles: false,
+      }),
+    ).toEqual({ list_mode: "categories", category_count: 2, template_count: 1, subtitles: false });
   });
 });

@@ -99,12 +99,17 @@ type User struct {
 	DisplayName           sql.NullString `db:"display_name"`
 	Status                string         `db:"status"`
 	MaxConcurrentSessions int            `db:"max_concurrent_sessions"`
+	// 并发模式：limit（默认，取上限列）| unlimited（ADR-0022）
+	ConcurrencyMode string `db:"concurrency_mode"`
+	// 用户级分发策略 JSON（ADR-0022）；NULL = 全部最宽松
+	DistributionPolicy sql.NullString `db:"distribution_policy"`
 }
 
 func (s *Store) UserByUsername(ctx context.Context, username string) (*User, error) {
 	var u User
 	err := s.db.GetContext(ctx, &u,
-		`SELECT id, username, password_hash, display_name, status, max_concurrent_sessions
+		`SELECT id, username, password_hash, display_name, status, max_concurrent_sessions,
+		        concurrency_mode, distribution_policy
 		   FROM users WHERE username = ? LIMIT 1`, username)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -118,7 +123,8 @@ func (s *Store) UserByUsername(ctx context.Context, username string) (*User, err
 func (s *Store) UserByID(ctx context.Context, id string) (*User, error) {
 	var u User
 	err := s.db.GetContext(ctx, &u,
-		`SELECT id, username, password_hash, display_name, status, max_concurrent_sessions
+		`SELECT id, username, password_hash, display_name, status, max_concurrent_sessions,
+		        concurrency_mode, distribution_policy
 		   FROM users WHERE id = ? LIMIT 1`, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -140,6 +146,7 @@ type Media struct {
 	ID              string         `db:"id"`
 	Title           string         `db:"title"`
 	Status          string         `db:"status"`
+	CategoryID      sql.NullString `db:"category_id"` // 用户级分发策略的分类判定（ADR-0022）
 	CustomData      sql.NullString `db:"custom_data"`
 	DurationMs      sql.NullInt64  `db:"duration_ms"`
 	PosterKey       sql.NullString `db:"poster_key"`
@@ -150,7 +157,7 @@ type Media struct {
 func (s *Store) MediaByID(ctx context.Context, id string) (*Media, error) {
 	var m Media
 	err := s.db.GetContext(ctx, &m,
-		`SELECT id, title, status, custom_data, duration_ms, poster_key, probe, product_settings
+		`SELECT id, title, status, category_id, custom_data, duration_ms, poster_key, probe, product_settings
 		   FROM media WHERE id = ? LIMIT 1`, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -166,10 +173,29 @@ func (s *Store) MediaByID(ctx context.Context, id string) (*Media, error) {
 func (s *Store) ListReady(ctx context.Context, limit int) ([]Media, error) {
 	rows := []Media{}
 	err := s.db.SelectContext(ctx, &rows,
-		`SELECT id, title, status, custom_data, duration_ms, poster_key, probe
+		`SELECT id, title, status, category_id, custom_data, duration_ms, poster_key, probe, product_settings
 		   FROM media WHERE status = 'READY'
 		  ORDER BY COALESCE(published_at, uploaded_at, created_at) DESC, id DESC
 		  LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+// ---- media_categories（分发策略的分类范围判定，ADR-0022；只读）----
+
+type Category struct {
+	ID       string         `db:"id"`
+	ParentID sql.NullString `db:"parent_id"`
+	IsSystem bool           `db:"is_system"`
+}
+
+/** Categories 全量分类（id / parent_id / is_system）：策略判定在内存里算子树的并集 */
+func (s *Store) Categories(ctx context.Context) ([]Category, error) {
+	rows := []Category{}
+	err := s.db.SelectContext(ctx, &rows,
+		`SELECT id, parent_id, is_system FROM media_categories`)
 	if err != nil {
 		return nil, err
 	}
@@ -379,6 +405,31 @@ func (s *Store) CreateSession(ctx context.Context, id, userID, mediaID, ip, user
 		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		id, userID, mediaID, nullIfEmpty(ip), nullIfEmpty(userAgent), s.ts(expiresAt), s.ts(now))
 	return err
+}
+
+/**
+ * SessionUserPolicy 会话归属用户 + 其分发策略（ADR-0022）：清单 / 密钥 token 只带 sid，
+ * 校验模板白名单要回到用户行；一次 JOIN 同时完成会话有效性校验（未吊销且未过期）。
+ */
+type SessionUser struct {
+	UserID             string         `db:"user_id"`
+	DistributionPolicy sql.NullString `db:"distribution_policy"`
+}
+
+func (s *Store) SessionUserPolicy(ctx context.Context, sid, mediaID string, now time.Time) (*SessionUser, error) {
+	var row SessionUser
+	err := s.db.GetContext(ctx, &row,
+		`SELECT s.user_id, u.distribution_policy
+		   FROM playback_sessions s JOIN users u ON u.id = s.user_id
+		  WHERE s.id = ? AND s.media_id = ? AND s.revoked_at IS NULL AND s.expires_at > ?
+		  LIMIT 1`, sid, mediaID, s.ts(now))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
 }
 
 /**

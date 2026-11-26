@@ -82,6 +82,10 @@ model User {
   status                UserStatus @default(ACTIVE)
   /// 单用户并发播放会话上限，0 = 不限（ADR-0007）
   maxConcurrentSessions Int        @default(0) @map("max_concurrent_sessions")
+  /// 并发模式：limit = 取 maxConcurrentSessions；unlimited = 不限（ADR-0022）
+  concurrencyMode       String     @default("limit") @map("concurrency_mode")
+  /// 用户级分发策略（ADR-0022）：列表范围 / 允许的转码模板 / 字幕可访问性；NULL = 全部最宽松
+  distributionPolicy    Json?      @map("distribution_policy")
   lastLoginAt           DateTime?  @map("last_login_at")
   createdAt             DateTime   @default(now()) @map("created_at")
   updatedAt             DateTime   @updatedAt @map("updated_at")

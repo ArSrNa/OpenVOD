@@ -81,6 +81,8 @@ export type DeliveryErrorCode =
   | "not_found"
   | "not_playable"
   | "session_limit"
+  | "template_not_allowed"
+  | "subtitle_not_allowed"
   | "rate_limited"
   | "not_implemented"
   | "internal";

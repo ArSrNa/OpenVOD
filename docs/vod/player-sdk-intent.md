@@ -86,7 +86,7 @@ await handle.switchTemplate(templateId);
 - **字幕**：`subtitles[].url` 为空即无权限，SDK 视为无轨道；`.vtt` 直连 `403 subtitle_not_allowed`；
 - **并发**：`concurrency_mode=unlimited` 时不再出现 `409 session_limit`，SDK 无需分支。
 
-**状态：需求已确认，随 ADR-0022 实现（未开始）。** 落地细节见 [delivery-policy.md](./delivery-policy.md) §9；spec 侧语义在 [player-sdk-spec.md](./player-sdk-spec.md) §6 / §7 / §8。
+**状态：分发端已实现（2026-11-26），SDK 侧按上述口径消费。** 落地细节见 [delivery-policy.md](./delivery-policy.md) §9；spec 侧语义在 [player-sdk-spec.md](./player-sdk-spec.md) §6 / §7 / §8。
 
 ## 非目标（v1 明确不做）
 

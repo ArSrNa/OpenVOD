@@ -5,7 +5,14 @@
 //   DELETE 删除用户：playback_sessions 随用户级联删除（Prisma onDelete: Cascade）
 import { NextRequest, NextResponse } from "next/server";
 import { apiJson, auditAction, getAdminSession, unauthorized } from "@/lib/api";
-import { defaultUserDeps, deleteUser, getUser, updateUser, userErrorResponse } from "@/lib/users";
+import {
+  defaultUserDeps,
+  deleteUser,
+  getUser,
+  summarizePolicy,
+  updateUser,
+  userErrorResponse,
+} from "@/lib/users";
 
 export const dynamic = "force-dynamic";
 
@@ -34,6 +41,8 @@ export async function PATCH(req: NextRequest, ctx: Ctx): Promise<NextResponse> {
       status: result.user.status,
       display_name: result.user.display_name,
       max_concurrent_sessions: result.user.max_concurrent_sessions,
+      concurrency_mode: result.user.concurrency_mode,
+      distribution_policy: summarizePolicy(result.user.distribution_policy),
       revoked_sessions: result.revoked_sessions,
     });
     return apiJson({ item: result.user, revoked_sessions: result.revoked_sessions });

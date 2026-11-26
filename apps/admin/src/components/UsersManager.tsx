@@ -22,17 +22,20 @@ import { ProCard } from "@ant-design/pro-components";
 import {
   App,
   Button,
+  Divider,
   Empty,
   Form,
   Input,
   InputNumber,
   Modal,
   Popconfirm,
+  Select,
   Space,
   Switch,
   Table,
   Tag,
   Tooltip,
+  TreeSelect,
   Typography,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
@@ -44,6 +47,15 @@ import { useTableBodyHeight } from "./tableScroll";
 // ---- 与 contracts UserDTO 对应的客户端形状 ----
 
 type UserStatus = "ACTIVE" | "DISABLED";
+type ListMode = "all" | "categories" | "none";
+type ConcurrencyMode = "limit" | "unlimited";
+
+/** 用户级分发策略（ADR-0022，与 contracts DistributionPolicy 同形） */
+interface UserDistributionPolicy {
+  list_scope?: { mode?: ListMode; category_ids?: string[] };
+  template_ids?: string[] | null;
+  subtitles?: boolean;
+}
 
 interface UserItem {
   id: string;
@@ -52,6 +64,10 @@ interface UserItem {
   status: UserStatus;
   /** 单用户并发播放会话上限，0 = 不限（ADR-0007） */
   max_concurrent_sessions: number;
+  /** 并发模式：unlimited 时忽略上限列（ADR-0022） */
+  concurrency_mode: ConcurrencyMode;
+  /** 分发策略；null = 全部最宽松 */
+  distribution_policy: UserDistributionPolicy | null;
   /** 未过期且未吊销的播放会话数 */
   active_sessions: number;
   last_login_at: string | null;
@@ -66,6 +82,49 @@ interface UserFormValues {
   password?: string;
   max_concurrent_sessions: number;
   status: UserStatus;
+  concurrency_mode: ConcurrencyMode;
+  list_mode: ListMode;
+  category_ids?: string[];
+  template_ids?: string[];
+  subtitles: boolean;
+}
+
+interface CategoryOption {
+  id: string;
+  name: string;
+  parent_id: string | null;
+  is_system: boolean;
+}
+
+interface TemplateOption {
+  id: string;
+  name: string;
+}
+
+interface DistributionOptions {
+  categories: CategoryOption[];
+  templates: TemplateOption[];
+}
+
+interface TreeSelectNode {
+  value: string;
+  title: string;
+  children: TreeSelectNode[];
+}
+
+/** 扁平分类 → TreeSelect 树（无限层级；孤儿节点按顶级处理） */
+function buildCategoryTree(categories: CategoryOption[]): TreeSelectNode[] {
+  const nodes = new Map<string, TreeSelectNode>();
+  for (const c of categories) nodes.set(c.id, { value: c.id, title: c.name, children: [] });
+  const roots: TreeSelectNode[] = [];
+  for (const c of categories) {
+    const node = nodes.get(c.id);
+    if (!node) continue;
+    const parent = c.parent_id ? nodes.get(c.parent_id) : undefined;
+    if (parent) parent.children.push(node);
+    else roots.push(node);
+  }
+  return roots;
 }
 
 const MAX_CONCURRENT_SESSIONS_MAX = 10_000;
@@ -110,6 +169,10 @@ export function UsersManager() {
   const [resetPwdVisible, setResetPwdVisible] = useState(false);
   /** 吊销会话进行中的用户 id */
   const [revokingId, setRevokingId] = useState<string | null>(null);
+  /** 分发策略表单选项（分类树 + 转码模板，只读） */
+  const [options, setOptions] = useState<DistributionOptions>({ categories: [], templates: [] });
+  const listMode = Form.useWatch("list_mode", form);
+  const concurrencyMode = Form.useWatch("concurrency_mode", form);
 
   /** 会话过期 / 未登录统一回登录页 */
   const handleUnauthorized = useCallback(() => {
@@ -139,6 +202,31 @@ export function UsersManager() {
     void reload();
   }, [reload]);
 
+  /** 选项只读加载：失败不阻塞用户列表，仅在表单里退化为空选择 */
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch("/api/admin/distribution-options", { cache: "no-store" });
+        if (res.status === 401) return; // 列表请求统一处理登录过期
+        if (!res.ok) throw new Error(await parseError(res));
+        const data = (await res.json()) as DistributionOptions;
+        if (!cancelled) setOptions(data);
+      } catch (e) {
+        if (!cancelled) message.error(`读取分类 / 模板选项失败：${(e as Error).message}`);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [message]);
+
+  const categoryTree = useMemo(() => buildCategoryTree(options.categories), [options.categories]);
+  const templateOptions = useMemo(
+    () => options.templates.map((t) => ({ value: t.id, label: t.name })),
+    [options.templates],
+  );
+
   const openCreate = () => {
     setEditing(null);
     form.setFieldsValue({
@@ -147,6 +235,11 @@ export function UsersManager() {
       password: "",
       max_concurrent_sessions: 0,
       status: "ACTIVE",
+      concurrency_mode: "limit",
+      list_mode: "all",
+      category_ids: [],
+      template_ids: [],
+      subtitles: true,
     });
     setCreatePwdVisible(false);
     setModalOpen(true);
@@ -154,6 +247,7 @@ export function UsersManager() {
 
   const openEdit = (item: UserItem) => {
     setEditing(item);
+    const policy = item.distribution_policy;
     form.setFieldsValue({
       // 用户名 / 口令不在编辑弹窗内：改用户名等同换账号（历史会话 / 播放记录都归属旧身份），
       // 当前里程碑以「新建 + 删除」替代；口令走独立的「重置密码」动作。
@@ -161,6 +255,11 @@ export function UsersManager() {
       display_name: item.display_name ?? "",
       max_concurrent_sessions: item.max_concurrent_sessions,
       status: item.status,
+      concurrency_mode: item.concurrency_mode ?? "limit",
+      list_mode: policy?.list_scope?.mode ?? "all",
+      category_ids: policy?.list_scope?.category_ids ?? [],
+      template_ids: policy?.template_ids ?? [],
+      subtitles: policy?.subtitles !== false,
     });
     setCreatePwdVisible(false);
     setModalOpen(true);
@@ -171,10 +270,21 @@ export function UsersManager() {
       const values = await form.validateFields();
       setSaving(true);
       const isCreate = !editing;
+      // 分发策略（ADR-0022）：列表范围 / 允许的转码模板 / 字幕；模板留空 = 不限制
+      const policy: UserDistributionPolicy = {
+        list_scope: {
+          mode: values.list_mode,
+          category_ids: values.list_mode === "categories" ? (values.category_ids ?? []) : [],
+        },
+        template_ids: values.template_ids?.length ? values.template_ids : null,
+        subtitles: values.subtitles,
+      };
       const payload: Record<string, unknown> = {
         display_name: values.display_name?.trim() || null,
         max_concurrent_sessions: values.max_concurrent_sessions ?? 0,
         status: values.status,
+        concurrency_mode: values.concurrency_mode ?? "limit",
+        distribution_policy: policy,
       };
       if (isCreate) {
         payload.username = values.username?.trim();
@@ -373,12 +483,40 @@ export function UsersManager() {
         v === "ACTIVE" ? <Tag color="green">可用</Tag> : <Tag color="red">封禁</Tag>,
     },
     {
+      title: "分发策略",
+      key: "distribution_policy",
+      width: 220,
+      render: (_, row) => {
+        const policy = row.distribution_policy;
+        const mode = policy?.list_scope?.mode ?? "all";
+        const listLabel =
+          mode === "none"
+            ? "不可见任何媒资"
+            : mode === "categories"
+              ? `${policy?.list_scope?.category_ids?.length ?? 0} 个分类`
+              : "全部媒资";
+        const tags = [listLabel];
+        if (policy?.template_ids?.length) tags.push(`${policy.template_ids.length} 个模板`);
+        else tags.push("全部模板");
+        if (policy?.subtitles === false) tags.push("无字幕");
+        return (
+          <Space size={4} wrap>
+            {tags.map((t) => (
+              <Tag key={t} color={mode === "none" || policy?.subtitles === false ? "orange" : undefined}>
+                {t}
+              </Tag>
+            ))}
+          </Space>
+        );
+      },
+    },
+    {
       title: "并发上限",
       dataIndex: "max_concurrent_sessions",
       width: 110,
-      render: (v: number) =>
-        v === 0 ? (
-          <Tooltip title="0 = 不限制单用户并发播放会话数（ADR-0007）">
+      render: (v: number, row) =>
+        row.concurrency_mode === "unlimited" || v === 0 ? (
+          <Tooltip title="不限：不检查单用户并发播放会话数（ADR-0007 / ADR-0022）">
             <Typography.Text type="secondary">不限</Typography.Text>
           </Tooltip>
         ) : (
@@ -500,7 +638,7 @@ export function UsersManager() {
           loading={loading}
           pagination={{ pageSize: 20, showTotal: (t) => `共 ${t} 个用户` }}
           size="middle"
-          scroll={{ x: 1310, y: bodyHeight }}
+          scroll={{ x: 1530, y: bodyHeight }}
           locale={{ emptyText: <Empty description="暂无用户，点击「新建用户」创建" /> }}
         />
       </div>
@@ -582,9 +720,22 @@ export function UsersManager() {
               />
             </Form.Item>
             <Form.Item
+              name="concurrency_mode"
+              label="并发"
+              tooltip="不限 = 不检查该用户的并发播放会话数"
+            >
+              <Select
+                style={{ width: 140 }}
+                options={[
+                  { value: "limit", label: "按上限限制" },
+                  { value: "unlimited", label: "不限" },
+                ]}
+              />
+            </Form.Item>
+            <Form.Item
               name="max_concurrent_sessions"
               label="并发播放上限"
-              tooltip="单用户同时可用的播放会话数，0为不限"
+              tooltip="单用户同时可用的播放会话数，0 为不限"
               rules={[
                 { required: true, message: "请填写并发上限" },
                 {
@@ -595,9 +746,75 @@ export function UsersManager() {
                 },
               ]}
             >
-              <InputNumber min={0} max={MAX_CONCURRENT_SESSIONS_MAX} precision={0} style={{ width: 140 }} placeholder="0 = 不限" />
+              <InputNumber
+                min={0}
+                max={MAX_CONCURRENT_SESSIONS_MAX}
+                precision={0}
+                style={{ width: 140 }}
+                placeholder="0 = 不限"
+                disabled={concurrencyMode === "unlimited"}
+              />
             </Form.Item>
           </Space>
+
+          <Divider orientation="left" plain style={{ margin: "8px 0 16px" }}>
+            分发策略
+          </Divider>
+
+          <Form.Item
+            name="list_mode"
+            label="允许获取的播放列表"
+            tooltip="选择分类时包含该分类及其全部子分类；策略在分发端强制，知道媒资 ID 也绕不过去"
+          >
+            <Select
+              options={[
+                { value: "all", label: "全部媒资" },
+                { value: "categories", label: "指定分类（含子分类）" },
+                { value: "none", label: "不允许任何媒资" },
+              ]}
+            />
+          </Form.Item>
+
+          {listMode === "categories" && (
+            <Form.Item
+              name="category_ids"
+              label="可见分类"
+              rules={[{ required: true, message: "至少选择一个分类" }]}
+            >
+              <TreeSelect
+                treeData={categoryTree}
+                treeCheckable
+                allowClear
+                treeDefaultExpandAll
+                showCheckedStrategy={TreeSelect.SHOW_PARENT}
+                placeholder="选择分类（含子分类）"
+                style={{ width: "100%" }}
+              />
+            </Form.Item>
+          )}
+
+          <Form.Item
+            name="template_ids"
+            label="允许播放的转码产物"
+            tooltip="留空 = 全部模板；被排除的产物即使显式指定也不能播放"
+          >
+            <Select
+              mode="multiple"
+              allowClear
+              placeholder="留空 = 不限制"
+              options={templateOptions}
+              optionFilterProp="label"
+            />
+          </Form.Item>
+
+          <Form.Item
+            name="subtitles"
+            label="字幕可访问性"
+            valuePropName="checked"
+            tooltip="关闭后播放接口不下发字幕地址，字幕请求返回 403"
+          >
+            <Switch checkedChildren="可访问" unCheckedChildren="不可访问" />
+          </Form.Item>
 
           {editing && (
             <Typography.Paragraph type="secondary" style={{ marginBottom: 0, fontSize: 12 }}>

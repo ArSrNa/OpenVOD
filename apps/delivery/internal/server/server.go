@@ -177,7 +177,12 @@ func (a *api) handleMediaList(w http.ResponseWriter, r *http.Request) {
 			limit = n
 		}
 	}
-	rows, err := a.o.DB.ListReady(r.Context(), limit)
+	ctx := r.Context()
+	_, scope, ok := a.userScope(w, r)
+	if !ok {
+		return
+	}
+	rows, err := a.o.DB.ListReady(ctx, limit)
 	if err != nil {
 		a.o.Logger.Error("查询媒资列表失败", "err", err)
 		writeError(w, http.StatusInternalServerError, contracts.Internal, "查询媒资失败")
@@ -185,13 +190,25 @@ func (a *api) handleMediaList(w http.ResponseWriter, r *http.Request) {
 	}
 	items := make([]contracts.Item, 0, len(rows))
 	for i := range rows {
-		items = append(items, a.mediaListItem(r.Context(), &rows[i]))
+		// 分发策略（ADR-0022）：范围外直接不出现；范围内但没有任何允许产物的也剔除，
+		// 保证「列表里点得进去就放得了」（delivery-policy.md §4.1）
+		if scope.CategoryFiltered() && !scope.AllowsCategory(rows[i].CategoryID.String) {
+			continue
+		}
+		if len(scope.policy.TemplateIDs) > 0 && !a.mediaHasAllowedProduct(ctx, &rows[i], scope.policy.TemplateIDs) {
+			continue
+		}
+		items = append(items, a.mediaListItem(ctx, &rows[i]))
 	}
 	writeJSON(w, http.StatusOK, contracts.PageResponse{Items: items, NextCursor: nil})
 }
 
 func (a *api) handleMediaDetail(w http.ResponseWriter, r *http.Request) {
 	mediaID := chi.URLParam(r, "id")
+	_, scope, ok := a.userScope(w, r)
+	if !ok {
+		return
+	}
 	media, err := a.o.DB.MediaByID(r.Context(), mediaID)
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, contracts.NotFound, "媒资不存在")
@@ -200,6 +217,11 @@ func (a *api) handleMediaDetail(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		a.o.Logger.Error("查询媒资失败", "err", err, "media_id", mediaID)
 		writeError(w, http.StatusInternalServerError, contracts.Internal, "查询媒资失败")
+		return
+	}
+	// 列表范围外的媒资按「不存在」处理：不泄露存在性，海报 URL 同样拿不到（ADR-0022 §6 B）
+	if !scope.AllowsCategory(media.CategoryID.String) {
+		writeError(w, http.StatusNotFound, contracts.NotFound, "媒资不存在")
 		return
 	}
 	subs, err := a.o.DB.ReadySubtitles(r.Context(), mediaID)
@@ -264,6 +286,12 @@ func (a *api) handlePlay(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// 分发策略入口读一次用户行（策略 + 并发模式）：取代原先「只在新建会话时读」（ADR-0022）
+	user, scope, ok := a.userScope(w, r)
+	if !ok {
+		return
+	}
+
 	media, err := a.o.DB.MediaByID(ctx, mediaID)
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, contracts.NotFound, "媒资不存在")
@@ -278,14 +306,25 @@ func (a *api) handlePlay(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, contracts.NotPlayable, "媒资尚未就绪（转码中或失败）")
 		return
 	}
+	// 列表范围外：与详情一致返回 404（不泄露存在性），知道 ID 也绕不过去
+	if !scope.AllowsCategory(media.CategoryID.String) {
+		writeError(w, http.StatusNotFound, contracts.NotFound, "媒资不存在")
+		return
+	}
 
 	requestedTpl := ""
 	explicitTpl := req.TemplateID != nil
 	if explicitTpl {
 		requestedTpl = *req.TemplateID // 显式指定；空串 = 显式请求旧布局产物（无模板段）
 	}
-	resolution, err := a.resolveTemplate(ctx, mediaID, requestedTpl, explicitTpl, parseProductSettings(media.ProductSettings.String))
+	resolution, err := a.resolveTemplate(ctx, mediaID, requestedTpl, explicitTpl,
+		parseProductSettings(media.ProductSettings.String), scope.policy.TemplateIDs)
 	if err != nil {
+		var tna *templateNotAllowedError
+		if errors.As(err, &tna) {
+			writeError(w, http.StatusForbidden, contracts.TemplateNotAllowed, tna.Error())
+			return
+		}
 		var npe *notPlayableError
 		if errors.As(err, &npe) {
 			writeError(w, http.StatusConflict, contracts.NotPlayable, npe.Error())
@@ -315,7 +354,8 @@ func (a *api) handlePlay(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if sid == "" {
-		if user, err := a.o.DB.UserByID(ctx, uid); err == nil && user.MaxConcurrentSessions > 0 {
+		// 并发：unlimited 或上限为 0 时不检查（ADR-0022 §6 E）
+		if user.ConcurrencyMode != concurrencyModeUnlimited && user.MaxConcurrentSessions > 0 {
 			n, err := a.o.DB.CountActiveSessions(ctx, uid, now)
 			if err != nil {
 				a.o.Logger.Error("统计播放会话失败", "err", err)
@@ -351,7 +391,7 @@ func (a *api) handlePlay(w http.ResponseWriter, r *http.Request) {
 	manifestURL := fmt.Sprintf("%s/v1/media/%s/manifest/master.m3u8?t=%s&tpl=%s",
 		a.publicBase(ctx), url.PathEscape(mediaID), url.QueryEscape(tok), url.QueryEscape(tpl))
 
-	subtitles, err := a.signSubtitleURLs(ctx, mediaID, now)
+	subtitles, err := a.signSubtitleURLs(ctx, mediaID, uid, scope.SubtitlesAllowed(), now)
 	if err != nil {
 		a.o.Logger.Error("签发字幕凭证失败", "err", err, "media_id", mediaID)
 		writeError(w, http.StatusInternalServerError, contracts.Internal, "签发播放凭证失败")
@@ -439,13 +479,16 @@ func buildPlaybackTemplates(candidates []string, refs map[string]store.TemplateR
  *
  * 共享 token 形态（ADR-0009 2026-11-13 修订）：token 不绑会话（sid 省略），
  * exp 取 PLAYBACK_SUBTITLE_TTL_SEC 的**窗口对齐**值（当前窗口末端，见 subtitleSharedExp）——
- * 同一窗口内任意一次 play 产出**逐字相同**的 URL（跨会话 / 跨用户一致），CDN 缓存键因此稳定；
+ * 同一窗口内同一账号的多次 play 产出逐字相同的 URL，CDN 缓存键稳定；
+ * token 携带账号维度 `uid`（ADR-0022）：字幕可访问性按用户开关，.vtt 端点据此判定；
  * URL 携带字幕内容版本 `?v=`（覆盖文本时 +1），版本变 = URL 变 → 缓存键隔离。
  * 会话吊销不再即时收回字幕 URL，收敛依赖版本推进 + TTL 窗口：字幕是低敏公开文本，
  * 分片 / 密钥仍逐会话签发（P0 纪律不动）。
+ * withURL=false（用户被策略关掉字幕）：仍返回轨道元信息、url 为空字符串，
+ * 播放端据此隐藏字幕菜单（delivery-policy.md §6 C）。
  * 查询失败不致命：返回空列表（字幕是附加能力，不应让播放失败）。
  */
-func (a *api) signSubtitleURLs(ctx context.Context, mediaID string, now time.Time) ([]contracts.PlaybackSubtitle, error) {
+func (a *api) signSubtitleURLs(ctx context.Context, mediaID, uid string, withURL bool, now time.Time) ([]contracts.PlaybackSubtitle, error) {
 	rows, err := a.o.DB.ReadySubtitles(ctx, mediaID)
 	if err != nil {
 		a.o.Logger.Warn("查询字幕轨道失败", "err", err, "media_id", mediaID)
@@ -455,8 +498,20 @@ func (a *api) signSubtitleURLs(ctx context.Context, mediaID string, now time.Tim
 	if len(rows) == 0 {
 		return out, nil
 	}
+	if !withURL {
+		for i := range rows {
+			out = append(out, contracts.PlaybackSubtitle{
+				ID:        rows[i].ID,
+				Lang:      rows[i].Lang,
+				Label:     rows[i].Label,
+				IsDefault: rows[i].IsDefault,
+				URL:       "",
+			})
+		}
+		return out, nil
+	}
 	exp := subtitleSharedExp(now, a.o.Cfg.SubtitleTTLSec)
-	tok, err := a.signToken(token.TypeSubtitle, mediaID, "", exp)
+	tok, err := a.signTokenFor(token.TypeSubtitle, mediaID, "", uid, exp)
 	if err != nil {
 		return nil, err
 	}
@@ -525,35 +580,47 @@ type templateResolution struct {
  *   - 无模板子树 → 旧布局（M2 之前的 `proceed/{id}/{variant}/`），模板段为空。
  * 模板表不可用时退化为列举顺序第一个（可用性优先，不阻断播放）。
  */
-func (a *api) resolveTemplate(ctx context.Context, mediaID, requested string, explicit bool, settings productSettings) (templateResolution, error) {
+func (a *api) resolveTemplate(ctx context.Context, mediaID, requested string, explicit bool, settings productSettings, allowedTemplates []string) (templateResolution, error) {
 	prefixes, err := a.o.Blob.ListPrefixes(ctx, proceedKey(mediaID, "", ""))
 	if err != nil {
 		return templateResolution{}, err
 	}
 	candidates := filterTemplateCandidates(prefixes)
+	// 展示白名单（ADR-0021）之后再叠加用户模板策略（ADR-0022）：策略只收窄，不放开
 	visible := visibleTemplateCandidates(candidates, settings)
+	allowed := restrictTemplateCandidates(visible, allowedTemplates)
+	if len(allowedTemplates) > 0 && len(allowed) == 0 {
+		return templateResolution{}, &templateNotAllowedError{"该账号没有可播放的转码产物（分发策略限制）"}
+	}
 
-	// 有效默认：媒资级默认（须在可见范围内）→ 全局默认模板（须在可见范围内）
-	defaultID := effectiveDefaultTemplate(settings, visible)
+	// 有效默认：媒资级默认（须在允许范围内）→ 全局默认模板（须在允许范围内）
+	defaultID := effectiveDefaultTemplate(settings, allowed)
 	if defaultID == "" {
-		if def, err := a.o.DB.DefaultTemplateID(ctx); err == nil && slices.Contains(visible, def) {
+		if def, err := a.o.DB.DefaultTemplateID(ctx); err == nil && slices.Contains(allowed, def) {
 			defaultID = def
 		}
 	}
 
 	if explicit {
 		if requested == "" {
-			// 显式请求旧布局产物（直接挂在 proceed/{id}/ 下，无模板段）
+			// 显式请求旧布局产物（直接挂在 proceed/{id}/ 下，无模板段）：策略收紧后无法证明归属，拒绝
+			if len(allowedTemplates) > 0 {
+				return templateResolution{}, &templateNotAllowedError{"该账号不允许播放旧布局产物（分发策略限制）"}
+			}
 			if _, err := a.o.Blob.Get(ctx, proceedKey(mediaID, "", "master.m3u8")); err != nil {
 				return templateResolution{}, &notPlayableError{"该媒资没有旧布局产物"}
 			}
-			return templateResolution{items: a.playbackTemplates(ctx, visible, defaultID)}, nil
+			return templateResolution{items: a.playbackTemplates(ctx, allowed, defaultID)}, nil
 		}
 		if !slices.Contains(candidates, requested) {
-			return templateResolution{}, &notPlayableError{fmt.Sprintf("指定的模板产物不存在（可选：%s）", strings.Join(visible, ", "))}
+			return templateResolution{}, &notPlayableError{fmt.Sprintf("指定的模板产物不存在（可选：%s）", strings.Join(allowed, ", "))}
+		}
+		if len(allowedTemplates) > 0 && !slices.Contains(allowed, requested) {
+			return templateResolution{}, &templateNotAllowedError{
+				fmt.Sprintf("该账号不允许播放这套转码产物（可选：%s）", strings.Join(allowed, ", "))}
 		}
 		// 显式请求的隐藏产物并入本次 templates[]，保证响应里的 template_id 始终能在列表中找到
-		listed := unionTemplateIDs(visible, requested)
+		listed := unionTemplateIDs(allowed, requested)
 		return templateResolution{
 			selected:   requested,
 			candidates: candidates,
@@ -561,14 +628,20 @@ func (a *api) resolveTemplate(ctx context.Context, mediaID, requested string, ex
 		}, nil
 	}
 	if len(candidates) == 0 {
+		if len(allowedTemplates) > 0 {
+			return templateResolution{}, &templateNotAllowedError{"该账号没有可播放的转码产物（分发策略限制）"}
+		}
 		if _, err := a.o.Blob.Get(ctx, proceedKey(mediaID, "", "master.m3u8")); err != nil {
 			return templateResolution{}, &notPlayableError{"该媒资没有可播放的转码产物"}
 		}
 		return templateResolution{}, nil // 旧布局：产物直接挂在 proceed/{id}/ 下
 	}
-	items := a.playbackTemplates(ctx, visible, defaultID)
-	if len(visible) == 1 {
-		return templateResolution{selected: visible[0], candidates: candidates, items: items}, nil
+	items := a.playbackTemplates(ctx, allowed, defaultID)
+	if len(allowed) == 0 {
+		return templateResolution{}, &templateNotAllowedError{"该账号没有可播放的转码产物（分发策略限制）"}
+	}
+	if len(allowed) == 1 {
+		return templateResolution{selected: allowed[0], candidates: candidates, items: items}, nil
 	}
 	if defaultID != "" {
 		return templateResolution{selected: defaultID, candidates: candidates, items: items}, nil
@@ -577,7 +650,7 @@ func (a *api) resolveTemplate(ctx context.Context, mediaID, requested string, ex
 		return templateResolution{selected: auto, candidates: candidates, items: items}, nil
 	}
 	// templates[] 为空只可能来自候选列举异常：退化为列举顺序第一个，播放优先
-	return templateResolution{selected: visible[0], candidates: candidates}, nil
+	return templateResolution{selected: allowed[0], candidates: candidates}, nil
 }
 
 /**
@@ -616,6 +689,10 @@ func (a *api) handleManifestMaster(w http.ResponseWriter, r *http.Request) {
 	}
 	tpl, ok := a.templateParam(w, r)
 	if !ok {
+		return
+	}
+	// 模板白名单逐请求校验：策略收紧后旧清单链接立即 403（ADR-0022）
+	if !a.templateAllowedForSession(w, r, mediaID, tpl, p) {
 		return
 	}
 	ctx := r.Context()
@@ -663,6 +740,9 @@ func (a *api) handleManifestVariant(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !a.templateAllowedForSession(w, r, mediaID, tpl, p) {
+		return
+	}
 	ctx := r.Context()
 	text, err := a.o.Blob.Get(ctx, proceedKey(mediaID, tpl, rest))
 	if err != nil {
@@ -680,8 +760,8 @@ func (a *api) handleManifestVariant(w http.ResponseWriter, r *http.Request) {
 
 	var segErr error
 	rw := playback.Rewriter{
-		KeyURL: fmt.Sprintf("%s/v1/media/%s/key?t=%s",
-			a.publicBase(ctx), url.PathEscape(mediaID), url.QueryEscape(keyTok)),
+		KeyURL: fmt.Sprintf("%s/v1/media/%s/key?t=%s&tpl=%s",
+			a.publicBase(ctx), url.PathEscape(mediaID), url.QueryEscape(keyTok), url.QueryEscape(tpl)),
 		Segment: func(name string) (string, error) {
 			if segErr != nil {
 				return "", segErr
@@ -718,7 +798,13 @@ func (a *api) handleKey(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	_ = p
+	tpl, ok := a.templateParam(w, r)
+	if !ok {
+		return
+	}
+	if !a.templateAllowedForSession(w, r, mediaID, tpl, p) {
+		return
+	}
 	row, err := a.o.DB.HlsKeyByMedia(r.Context(), mediaID)
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, contracts.NotFound, "该媒资没有密钥（未加密或产物未就绪）")
@@ -782,6 +868,24 @@ func (a *api) handleSubtitle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	// 字幕可访问性（ADR-0022）：共享 token 携带账号维度 uid，按该账号当前策略判定；
+	// 老 token（无 uid）只依赖签发侧，不再追溯——策略收紧后重新 play 即可拿到空 url。
+	if p.Uid != "" {
+		user, err := a.o.DB.UserByID(ctx, p.Uid)
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusForbidden, contracts.SubtitleNotAllowed, "该账号无字幕访问权限")
+			return
+		}
+		if err != nil {
+			a.o.Logger.Error("查询用户分发策略失败", "err", err, "user_id", p.Uid)
+			writeError(w, http.StatusInternalServerError, contracts.Internal, "查询字幕权限失败")
+			return
+		}
+		if !parseDistributionPolicy(user.DistributionPolicy.String).Subtitles {
+			writeError(w, http.StatusForbidden, contracts.SubtitleNotAllowed, "该账号无字幕访问权限")
+			return
+		}
+	}
 	row, err := a.o.DB.SubtitleByTrackID(ctx, mediaID, trackID)
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, contracts.NotFound, "字幕轨道不存在（未就绪或已删除）")
@@ -861,6 +965,74 @@ func (a *api) authorize(w http.ResponseWriter, r *http.Request, typ, mediaID str
 	return p, true
 }
 
+/**
+ * userScope 读当前 JWT 用户的分发策略并构造判定上下文（列表 / 详情 / play 共用）：
+ * 用 token 的 sub 点查 users 行，策略不编进 JWT——改完下一个请求即生效（ADR-0022 §6 E）。
+ */
+func (a *api) userScope(w http.ResponseWriter, r *http.Request) (*store.User, distributionScope, bool) {
+	ctx := r.Context()
+	user, err := a.o.DB.UserByID(ctx, userIDFrom(ctx))
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusUnauthorized, contracts.Unauthorized, "账号不存在或已被删除")
+		return nil, distributionScope{}, false
+	}
+	if err != nil {
+		a.o.Logger.Error("查询用户分发策略失败", "err", err)
+		writeError(w, http.StatusInternalServerError, contracts.Internal, "查询用户分发策略失败")
+		return nil, distributionScope{}, false
+	}
+	return user, a.buildScope(ctx, parseDistributionPolicy(user.DistributionPolicy.String)), true
+}
+
+/** buildScope 分类树只对 mode=categories 加载；加载失败按空集合（不可见）处理，宁可看不到也不放开 */
+func (a *api) buildScope(ctx context.Context, policy distributionPolicy) distributionScope {
+	if policy.ListMode != listModeCategories {
+		return newDistributionScope(policy, nil, false)
+	}
+	cats, err := a.o.DB.Categories(ctx)
+	if err != nil {
+		a.o.Logger.Error("查询分类树失败，按不可见处理", "err", err)
+		return newDistributionScope(policy, nil, false)
+	}
+	return newDistributionScope(policy, cats, true)
+}
+
+/** mediaHasAllowedProduct 该媒资是否有用户允许的产物（列表过滤用；探测失败不隐藏，可用性优先） */
+func (a *api) mediaHasAllowedProduct(ctx context.Context, m *store.Media, allowed []string) bool {
+	prefixes, err := a.o.Blob.ListPrefixes(ctx, proceedKey(m.ID, "", ""))
+	if err != nil {
+		a.o.Logger.Warn("列举产物失败，列表保留该媒资", "err", err, "media_id", m.ID)
+		return true
+	}
+	candidates := filterTemplateCandidates(prefixes)
+	visible := visibleTemplateCandidates(candidates, parseProductSettings(m.ProductSettings.String))
+	return len(restrictTemplateCandidates(visible, allowed)) > 0
+}
+
+/**
+ * templateAllowedForSession 清单 / 密钥请求的模板白名单校验（ADR-0022）：
+ * token 只带 sid，由会话反查用户与策略；会话失效按 403 bad_token 处理（与原 authorize 口径一致）。
+ */
+func (a *api) templateAllowedForSession(w http.ResponseWriter, r *http.Request, mediaID, tpl string, p token.Payload) bool {
+	ctx := r.Context()
+	row, err := a.o.DB.SessionUserPolicy(ctx, p.Sid, mediaID, a.o.Now())
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusForbidden, contracts.BadToken, "播放会话已过期或被吊销")
+		return false
+	}
+	if err != nil {
+		a.o.Logger.Error("查询会话用户失败", "err", err)
+		writeError(w, http.StatusInternalServerError, contracts.Internal, "查询用户分发策略失败")
+		return false
+	}
+	scope := distributionScope{policy: parseDistributionPolicy(row.DistributionPolicy.String)}
+	if !scope.TemplateAllowed(tpl) {
+		writeError(w, http.StatusForbidden, contracts.TemplateNotAllowed, "该账号不允许播放这套转码产物（分发策略限制）")
+		return false
+	}
+	return true
+}
+
 /** templateParam `tpl` 参数：空 = 旧布局；非空必须是 cuid 形状（模板 ID），防止路径注入 */
 func (a *api) templateParam(w http.ResponseWriter, r *http.Request) (string, bool) {
 	tpl := r.URL.Query().Get("tpl")
@@ -903,8 +1075,13 @@ func (a *api) bearerUser(r *http.Request) (string, error) {
 }
 
 func (a *api) signToken(typ, mid, sid string, exp time.Time) (string, error) {
+	return a.signTokenFor(typ, mid, sid, "", exp)
+}
+
+/** signTokenFor 带账号维度的 token（字幕专用，ADR-0022：字幕可访问性按用户判定） */
+func (a *api) signTokenFor(typ, mid, sid, uid string, exp time.Time) (string, error) {
 	return token.Sign(token.Payload{
-		Typ: typ, Mid: mid, Sid: sid, Exp: exp.Unix(), Kid: a.o.Cfg.URLSignKeyKid,
+		Typ: typ, Mid: mid, Sid: sid, Uid: uid, Exp: exp.Unix(), Kid: a.o.Cfg.URLSignKeyKid,
 	}, a.o.Cfg.URLSignKey)
 }
 
@@ -935,6 +1112,11 @@ func validRelativeMediaPath(p string) bool {
 type notPlayableError struct{ msg string }
 
 func (e *notPlayableError) Error() string { return e.msg }
+
+// templateNotAllowedError 产物存在但该账号不允许播放（分发策略，ADR-0022）→ 403 template_not_allowed
+type templateNotAllowedError struct{ msg string }
+
+func (e *templateNotAllowedError) Error() string { return e.msg }
 
 // ---- 响应封装（ADR-0010 envelope） ----
 

@@ -19,6 +19,8 @@ var sqliteDDL = []string{
 		display_name TEXT,
 		status TEXT NOT NULL DEFAULT 'ACTIVE',
 		max_concurrent_sessions INTEGER NOT NULL DEFAULT 0,
+		concurrency_mode TEXT NOT NULL DEFAULT 'limit',
+		distribution_policy JSONB,
 		last_login_at DATETIME,
 		created_at DATETIME NOT NULL,
 		updated_at DATETIME NOT NULL
@@ -27,6 +29,7 @@ var sqliteDDL = []string{
 		id TEXT NOT NULL PRIMARY KEY,
 		title TEXT NOT NULL,
 		status TEXT NOT NULL,
+		category_id TEXT,
 		probe JSONB,
 		custom_data JSONB,
 		product_settings JSONB,
@@ -34,6 +37,16 @@ var sqliteDDL = []string{
 		poster_key TEXT,
 		published_at DATETIME,
 		uploaded_at DATETIME,
+		created_at DATETIME NOT NULL,
+		updated_at DATETIME NOT NULL
+	)`,
+	`CREATE TABLE media_categories (
+		id TEXT NOT NULL PRIMARY KEY,
+		name TEXT NOT NULL,
+		description TEXT,
+		parent_id TEXT,
+		sort_order INTEGER NOT NULL DEFAULT 0,
+		is_system BOOLEAN NOT NULL DEFAULT false,
 		created_at DATETIME NOT NULL,
 		updated_at DATETIME NOT NULL
 	)`,
@@ -141,6 +154,12 @@ func seedPrismaRows(t *testing.T, db *sql.DB) {
 		 VALUES ('t1','默认模板',1,1780000000000,1780000000000)`,
 		`INSERT INTO transcode_templates (id, name, is_default, created_at, updated_at)
 		 VALUES ('t2','备用模板',0,1780000000000,1780000000000)`,
+		`INSERT INTO media_categories (id, name, parent_id, sort_order, is_system, created_at, updated_at)
+		 VALUES ('cat-a','电影',NULL,0,0,1780000000000,1780000000000)`,
+		`INSERT INTO media_categories (id, name, parent_id, sort_order, is_system, created_at, updated_at)
+		 VALUES ('cat-b','科幻','cat-a',0,0,1780000000000,1780000000000)`,
+		`INSERT INTO media_categories (id, name, parent_id, sort_order, is_system, created_at, updated_at)
+		 VALUES ('cat-default','其他',NULL,0,1,1780000000000,1780000000000)`,
 		"INSERT INTO system_settings (`key`, `value`, updated_at) VALUES ('playback_base_url','https://play.example.com',1780000000000)",
 		"INSERT INTO system_settings (`key`, `value`, updated_at) VALUES ('storage_sign_mode','s3_presign',1780000000000)",
 	} {
@@ -161,6 +180,30 @@ func TestSQLiteReadsPrismaRows(t *testing.T) {
 	}
 	if u.MaxConcurrentSessions != 3 || u.Status != "ACTIVE" {
 		t.Fatalf("user=%+v", u)
+	}
+	// 新列默认值：limit + 无策略（NULL = 全部最宽松）
+	if u.ConcurrencyMode != "limit" || u.DistributionPolicy.Valid {
+		t.Fatalf("user 策略列默认值不对: %+v", u)
+	}
+
+	cats, err := st.Categories(ctx)
+	if err != nil {
+		t.Fatalf("Categories: %v", err)
+	}
+	if len(cats) != 3 {
+		t.Fatalf("cats=%+v", cats)
+	}
+	system := 0
+	for _, c := range cats {
+		if c.IsSystem {
+			system++
+			if c.ID != "cat-default" {
+				t.Fatalf("系统分类识别错: %+v", c)
+			}
+		}
+	}
+	if system != 1 {
+		t.Fatalf("系统分类应有 1 个，得到 %d", system)
 	}
 
 	m, err := st.MediaByID(ctx, "m1")
@@ -256,6 +299,18 @@ func TestSQLiteWritesPrismaCompatibleSessions(t *testing.T) {
 	alive, err := st.SessionAlive(ctx, "sess-1", "m1", now)
 	if err != nil || !alive {
 		t.Fatalf("SessionAlive=%v, %v", alive, err)
+	}
+
+	// 清单 / 密钥的模板白名单校验：一次 JOIN 拿到会话归属用户与其策略（ADR-0022）
+	if _, err := raw.Exec(`UPDATE users SET distribution_policy = '{"template_ids":["t1"]}' WHERE id='u1'`); err != nil {
+		t.Fatalf("写入策略: %v", err)
+	}
+	su, err := st.SessionUserPolicy(ctx, "sess-1", "m1", now)
+	if err != nil || su.UserID != "u1" || !su.DistributionPolicy.Valid {
+		t.Fatalf("SessionUserPolicy=%+v, %v", su, err)
+	}
+	if _, err := st.SessionUserPolicy(ctx, "sess-1", "m1", expires.Add(time.Millisecond)); err != ErrNotFound {
+		t.Fatalf("过期会话应 not found，得到 %v", err)
 	}
 	// 过期后不应再复用
 	if _, err := st.ActiveSession(ctx, "u1", "m1", expires.Add(time.Millisecond)); err != ErrNotFound {

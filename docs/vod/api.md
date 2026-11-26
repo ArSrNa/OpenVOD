@@ -40,10 +40,12 @@
 `code` 取值（`packages/shared ERROR_CODES`，Go 侧 `internal/contracts/ErrorEnvelope.go` 对齐）：
 
 `unauthorized` · `invalid_credentials` · `forbidden` · `bad_request` · `bad_token` · `not_found` ·
-`not_playable` · `session_limit` · `rate_limited` · `not_implemented` · `internal`
+`not_playable` · `session_limit` · `template_not_allowed` · `subtitle_not_allowed` ·
+`rate_limited` · `not_implemented` · `internal`
 
 约定：**409 冲突复用 `bad_request`**（管理端历史口径，消息说明原因）；分发端分别使用
-`not_playable`（409，产物/状态不可播）与 `session_limit`（409，并发上限）。
+`not_playable`（409，产物/状态不可播）、`session_limit`（409，并发上限），以及分发策略的两枚
+403：`template_not_allowed`（该账号不允许这套转码产物）、`subtitle_not_allowed`（该账号无字幕权限）。
 
 ### 0.3 其它通用纪律
 
@@ -300,20 +302,22 @@ submit 时水印内容**现读现快照**进 `transcode_jobs.template_snapshot.w
 | 端点 | 请求 | 成功响应 | 主要错误 |
 |---|---|---|---|
 | `GET /api/admin/users` | — | `200 {total, items[]}`；用户 = `{id, username, display_name\|null, status, max_concurrent_sessions, concurrency_mode, distribution_policy\|null, active_sessions, last_login_at\|null, created_at, updated_at}` | `500` |
-| `POST /api/admin/users` | `{username(^[a-zA-Z0-9._-]{3,32}$), password(≥8 且 ≤72 字节), display_name?≤64（缺省 / null / 空串 = 沿用用户名）, max_concurrent_sessions?(默认 0), status?(默认 ACTIVE)}` | `201 {item}` | `400`；`409` 用户名已存在 |
+| `POST /api/admin/users` | `{username(^[a-zA-Z0-9._-]{3,32}$), password(≥8 且 ≤72 字节), display_name?≤64（缺省 / null / 空串 = 沿用用户名）, max_concurrent_sessions?(默认 0), concurrency_mode?(limit \| unlimited，默认 limit), distribution_policy?(缺省 null), status?(默认 ACTIVE)}` | `201 {item}` | `400`；`409` 用户名已存在 |
 | `GET /api/admin/users/{id}` | — | `200 {item}` | `404` |
-| `PATCH /api/admin/users/{id}` | `{display_name?, status?, max_concurrent_sessions?}`（至少一字段；display_name 传 null / 空串 = 回退沿用用户名） | `200 {item, revoked_sessions}` | `400`；`404` |
+| `PATCH /api/admin/users/{id}` | `{display_name?, status?, max_concurrent_sessions?, concurrency_mode?, distribution_policy?}`（至少一字段；display_name 传 null / 空串 = 回退沿用用户名；distribution_policy 传 null = 恢复默认） | `200 {item, revoked_sessions}` | `400`；`404` |
+| `GET /api/admin/distribution-options` | — | `200 {categories:[{id,name,parent_id,is_system}], templates:[{id,name}]}`（只读，供策略表单选择） | `500` |
 | `DELETE /api/admin/users/{id}` | — | `200 {id, username, revoked_sessions}` | `404` |
 | `POST /api/admin/users/{id}/password` | `{password}`（≥8、≤72 字节） | `200 {id, username, revoked_sessions}`（bcrypt cost 12 + 同步吊销会话） | `400`；`404` |
 | `POST /api/admin/users/{id}/revoke-sessions` | — | `200 {id, username, revoked_sessions}`（分发端 ≤60s 收敛） | `404` |
 
 `max_concurrent_sessions = 0` 表示不限；`ACTIVE → DISABLED` 会立即吊销该用户全部未过期播放会话。
 
-> **分发策略（2026-11-26 定稿，未实现，[delivery-policy.md](./delivery-policy.md) / ADR-0022）**：`Users` 将增加
-> `concurrency_mode`（`limit` \| `unlimited`）与 `distribution_policy`（可空 JSON：`{list_scope:{mode:"all"\|"categories"\|"none", category_ids[]}, template_ids:string[]\|null, subtitles:boolean}`），
-> `POST /api/admin/users` 与 `PATCH /api/admin/users/{id}` 都接受这两个字段（新建即可配；PATCH 缺省 = 不修改，`null` = 恢复默认），并新增只读
-> `GET /api/admin/distribution-options`（分类树 + 转码模板清单）供表单选择；用户列表返回策略摘要所需字段。分发端按策略逐层校验，
-> 新增错误码 `template_not_allowed` / `subtitle_not_allowed`（`403`）。**上述字段与端点当前尚不存在。**
+> **分发策略（2026-11-26 实现，[delivery-policy.md](./delivery-policy.md) / ADR-0022）**：`Users` 含
+> `concurrency_mode`（`limit` \| `unlimited`）与 `distribution_policy`（可空 JSON：`{list_scope:{mode:"all"\|"categories"\|"none", category_ids[]}, template_ids:string[]\|null, subtitles:boolean}`）。
+> `POST` / `PATCH` 都接受这两个字段（新建即可配；PATCH 缺省 = 不修改，`null` = 恢复默认）；
+> `list_scope.mode=categories` 时 `category_ids` 不能为空（`400`）。`GET /api/admin/distribution-options` 提供分类树与模板清单。
+> 分发端逐层校验：列表过滤（越界不出现）、详情 / play 越界 `404`、产物 / 字幕被拒 `403`
+> （`template_not_allowed` / `subtitle_not_allowed`），清单 / 密钥 / `.vtt` 同样复核。
 
 ---
 
@@ -400,6 +404,10 @@ JWT 为 ES256（P-256）compact JWS，header `{alg,typ,kid}`，claims `{iss,sub,
 
 统一鉴权：`Authorization: Bearer <JWT>`；缺失 / 格式错 / 验签失败 / 过期 → `401 unauthorized`「未登录或凭证无效」。
 
+**分发策略（ADR-0022）**：三个端点都按当前用户的 `users.distribution_policy` 判定（每次请求读用户行，改策略下一个请求生效）。
+列表只返回范围内的媒资，并剔除「范围内但没有任何允许产物」的项；`mode=none` 返回 `200` 空数组。
+详情 / `play` 对范围外媒资一律 `404`（不泄露存在性，海报 URL 一并拿不到）。
+
 #### `GET /v1/media?limit=<n>`
 
 `limit` 缺省 **50**，合法区间 1..200，非法或越界**静默回退 50**；仅返回 `status = 'READY'`，
@@ -464,10 +472,10 @@ JWT 为 ES256（P-256）compact JWS，header `{alg,typ,kid}`，claims `{iss,sub,
 |---|---|
 | 鉴权 | JWT（见 2.1） |
 | 请求 body | **可选**（`Content-Length > 0` 才解析）：`{force_new?: bool, template_id?: string\|null}`；`template_id` 缺省/`null` = 自动选择，`""` = 显式请求旧布局产物（`proceed/{id}/`），非空必须是模板 cuid |
-| 成功 | `200 {sid, manifest_url, expires_at, template_id, subtitles[], templates[]}`；`sid` = `ps_` + 24 hex；`manifest_url` 已带 `typ=m` 签名 token 与 `tpl`；字幕 `url` 带 `typ=v` **共享 token**（不绑会话、exp 窗口对齐；同一枚 token 覆盖全部轨道，URL 另带 `?v=<content_version>`，ADR-0009 2026-11-13 修订）；`templates[]` 见下（spec.md §11.1） |
+| 成功 | `200 {sid, manifest_url, expires_at, template_id, subtitles[], templates[]}`；`sid` = `ps_` + 24 hex；`manifest_url` 已带 `typ=m` 签名 token 与 `tpl`；字幕 `url` 带 `typ=v` **共享 token**（不绑会话、exp 窗口对齐；同一枚 token 覆盖全部轨道并携带账号 `uid`，URL 另带 `?v=<content_version>`，ADR-0009 / ADR-0022）；`templates[]` 见下（spec.md §11.1）；字幕被策略关闭时仍返回轨道，`url` 为空字符串 |
 | 幂等 | 非 `force_new` 时先复用同用户同媒资的未过期未吊销会话 |
-| 并发上限 | 新建会话前检查 `users.max_concurrent_sessions`（0 = 不限），超限 → `409 session_limit` |
-| 失败 | `400` body 非法；`404` 媒资不存在；`409 not_playable`（非 READY / 无任何可播放产物 / 指定模板无产物）；`409 session_limit`；`500`。**多套产物未指定 `template_id` 不再 409**（2026-10-13）：媒资级默认产物 → 全局默认模板 → `templates[]` 首项（spec.md §6.3） |
+| 并发上限 | `concurrency_mode=unlimited` 或 `max_concurrent_sessions=0` 时不检查；否则新建会话前比对进行中会话数，超限 → `409 session_limit` |
+| 失败 | `400` body 非法；`404` 媒资不存在 / 不在该用户列表范围内；`409 not_playable`（非 READY / 无任何可播放产物 / 指定模板无产物）；`403 template_not_allowed`（模板不在该用户白名单，含旧布局产物）；`409 session_limit`；`500`。**多套产物未指定 `template_id` 不再 409**（2026-10-13）：媒资级默认产物 → 全局默认模板 → `templates[]` 首项（spec.md §6.3） |
 
 ```bash
 MF=$(curl -s -X POST $D/v1/media/<媒资id>/play -H "authorization: Bearer $TOKEN" -d '{}' \
@@ -568,7 +576,7 @@ ffprobe "$MF" && ffmpeg -i "$MF" -c copy /tmp/out.mp4     # 真播放器视角�
 | `cursor` 分页 | 未实现，`next_cursor` 恒 `null`（ADR-0010 契约留待后续） |
 | `typ=s`（分片 token） | 已定义但无路由签发 / 校验：分片走对象存储预签名直出 |
 | 登录限频 / 严格模式 | 未实现（ADR-0010 演进项） |
-| 用户级分发策略 | **未实现（2026-11-26 定稿）**：`users.distribution_policy` / `concurrency_mode`、`GET /api/admin/distribution-options`、分发端列表 / 详情 / play / 清单 / 密钥 / 字幕的策略校验与 `template_not_allowed` / `subtitle_not_allowed` 错误码，见 [delivery-policy.md](./delivery-policy.md) |
+| 用户级分发策略 | **已实现（2026-11-26，ADR-0022）**：`users.distribution_policy` / `concurrency_mode`、`GET /api/admin/distribution-options`、分发端列表 / 详情 / play / 清单 / 密钥 / 字幕校验与 `template_not_allowed` / `subtitle_not_allowed`，见 [delivery-policy.md](./delivery-policy.md) |
 | 管理端 `GET /api/admin/media/{id}` | 实现未返回 contracts `MediaDetail` 声明里的 `subtitles` / `playable`（字幕另见 `/subtitles` 端点） |
 | `SUBTITLE_CONTENT_TYPE` | `text/vtt; charset=utf-8`（`@openvod/shared`） |
 | `/healthz` 之外的根路径 | 分发端走 chi 默认 404（非错误信封）；`/v1` 未注册路径返回 `404 {"error":{"code":"not_found","message":"路由不存在"}}` |

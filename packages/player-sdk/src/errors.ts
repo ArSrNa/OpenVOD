@@ -24,6 +24,10 @@ export const ERROR_HINTS: Record<DeliveryErrorCode, string> = {
   not_playable: "媒资未就绪或指定模板无产物：回列表，或从 handle.templates 重新选择清晰度。",
   session_limit:
     "并发播放会话已达上限（force_new 不绕过上限，仅新建会话时检查）：等待旧会话按 TTL 自然过期，或在管理端调大该用户 max_concurrent_sessions。",
+  template_not_allowed:
+    "该账号无权播放这套转码产物（分发策略限制）：从 handle.templates 换一套允许的；不触发自动重签。",
+  subtitle_not_allowed:
+    "该账号无字幕权限（分发策略关闭字幕）：handle.subtitles 已按空 url 过滤，正常不会走到这里。",
   rate_limited: "请求过于频繁：退避后重试（v1 分发端未启用限频，保留码）。",
   not_implemented: "该端点未实现 / 未配置：检查分发端版本与管理端预览账号等配置。",
   internal:

@@ -1,0 +1,154 @@
+# 用户级分发策略 — 设计稿（ISSUE #66）
+
+- 日期：2026-11-17
+- 状态：**设计待确认，未实现**（本文件只定语义与落地方案，不含代码）
+- 决策源：[ADR-0022](./decisions/0022-user-distribution-policy.md)；关联 spec.md §2.1.1 / §6.3 / §7.5、ADR-0007 / ADR-0010 / ADR-0011 / ADR-0016 / ADR-0021
+- 用法：用户拍板后，§3~§6 的规则并入 spec.md，契约与表结构按 §7 落地，实现完成后回填 intent.md 状态行
+
+---
+
+## 1. 一句话
+
+在管理台「用户管理」为每个播放端用户配一份**分发策略**——能拿哪些媒资（分类 / 全部 / 一条不给）、能放哪几套转码产物、能不能拿字幕、并发上限——由**分发端强制**，管理端只负责配置。
+
+## 2. 为什么放在用户上
+
+- 分发端登录发 ES256 JWT，`sub` 就是播放端用户（ADR-0007）。SDK 侧「某个账号能看到什么」本质上就是「这个用户能拿到什么」。
+- 策略存在 `users` 行上，分发端每次请求按行判定：
+  - 改策略**下一个请求就生效**，不需要重签 JWT（JWT 默认 24h，编进 token 会滞后一整天）；
+  - `play` / 列表 / 详情本来就要读 `users` 行，不新增往返；
+  - 受限 DB 账号（ADR-0011）已经对 `users` 有只读权限，不需要新增授权。
+- 与 ADR-0021 的分工：`media.product_settings` 管「这个媒资给播放端看哪几套产物」，用户策略管「这个用户能拿哪几套」——**只收窄、不放开**。
+
+## 3. 数据模型
+
+### 3.1 `users` 新增列（expand 迁移，只加不改）
+
+| 列 | 类型 | 默认 | 说明 |
+|---|---|---|---|
+| `distribution_policy` | JSON / TEXT，可空 | `NULL` | 策略本体，见 3.2 |
+| `concurrency_mode` | string，非空 | `limit` | `limit` = 取 `max_concurrent_sessions` 列值；`unlimited` = 不限（列值保留但不生效） |
+
+双方言 schema 逐字一致（`task db:parity`）；MySQL 走 expand 迁移，SQLite 走 `db push`（ADR-0004）。
+
+### 3.2 策略 JSON
+
+```jsonc
+{
+  "list_scope": {
+    "mode": "all",              // all | categories | none
+    "category_ids": ["cmue…"]   // 仅 mode=categories 时生效，含子孙分类
+  },
+  "template_ids": null,          // null 或 [] = 不限制；非空 = 转码模板白名单
+  "subtitles": true              // true | false
+}
+```
+
+归一化与缺省（读路径容错，脏数据一律降级为最宽松，绝不让播放因策略解析失败而中断）：
+
+| 情形 | 归一化结果 |
+|---|---|
+| 列为 `NULL` / 空串 / 非法 JSON / 非对象 | `{ mode: "all", template_ids: null, subtitles: true }` |
+| `list_scope` 缺失或 `mode` 非法 | `mode: "all"` |
+| `mode = "all"` / `"none"` | 忽略 `category_ids` |
+| `mode = "categories"` 且 `category_ids` 为空 | **等价于 `none`**（不可见任何媒资；表单禁止保存此组合，读路径仍容错） |
+| `template_ids` 非数组 / 含非字符串 | 丢弃非法项；结果为空 → 视为不限制 |
+| `subtitles` 非布尔 | 按 `true` 处理 |
+
+**默认值全部是最宽松**，所以「升级代码」这件事本身不改变任何用户的可播内容。
+
+## 4. 生效规则（分发端逐层）
+
+| 层 | 行为 | 失败 / 命中表现 |
+|---|---|---|
+| `GET /v1/media` | 只返回 `list_scope` 允许的媒资 | `mode=none` → `200 {items: [], next_cursor: null}`（空列表是正常语义，不报错） |
+| `GET /v1/media/{id}` | 范围外 | `404 not_found`「媒资不存在」（不泄露存在性） |
+| `POST /v1/media/{id}/play` | 范围外 → 404；范围内但**没有任何允许的产物** → 403 | `403 forbidden`，code `template_not_allowed` |
+| 清单 / 子清单 / 密钥 | 签名 token 里的 `tpl` 必须命中策略 | `403 forbidden`（`template_not_allowed`）；`tpl=""`（旧布局）在 `template_ids` 非空时一律拒绝 |
+| `.vtt` 字幕 | `subtitles=false` | `403 forbidden`，code `subtitle_not_allowed`；`play` 不再下发轨道的 `url`（`subtitles[]` 仍返回轨道元信息，`url` 为空字符串），播放端因此不提供字幕菜单 |
+
+补充规则：
+
+1. **列表里出现的媒资必须放得了**：`/v1/media` 过滤时同步剔除「范围内但无任何允许产物」的媒资（判定 = `proceed/{id}/` 下模板子树 ∩ 展示白名单 ∩ 用户模板策略 ≠ ∅）。代价是一次前缀列举，见 §5。
+2. **默认产物被策略排除时**：按 ADR-0021 的优先级链继续找下一个允许的候选（媒资级默认 → 全局默认 → 排序首项，均在允许集合内），全部不允许才 403。
+3. **`templates[]` 只列允许项**：`play` 返回的清晰度列表 = 展示白名单 ∩ 用户模板策略；被策略排除的产物**不能**用显式 `template_id` 播放（与 ADR-0021「展示 ≠ 鉴权」的关键差异：展示设置不承担鉴权，用户策略承担）。
+4. **分类取子树并集**：`mode=categories` 时，选中分类及其全部子孙下的媒资可见（与 §8.1 列表筛选口径一致；历史空分类的媒资归默认分类「其他」，按「其他」判定即可）。
+5. **分类 / 模板被删**：读路径忽略失效 ID。`mode=categories` 且集合清空 → 不可见任何媒资（列表空）；`template_ids` 失效项清空 → 不限制。**刻意不对称**：列表范围写错最多是「看不到」，模板白名单写错不能反手放开。
+6. **并发**：新建会话前判定——`concurrency_mode=unlimited` 或 `max_concurrent_sessions=0` → 不检查；否则 `CountActiveSessions ≥ 上限` → `409 session_limit`。复用已有会话（幂等分支）不受影响。
+7. **封禁 / 重置口令**：`status` 与吊销语义不变（ADR-0007），策略不参与。
+
+## 5. 并发校验的顺序与成本
+
+`play` 目前的顺序是：读媒资 → 选模板 → 建 / 复用会话 → 签 manifest token → 签字幕 URL。新策略插入位置：
+
+```
+读 users（策略 + 并发）→ 读媒资 → 列表范围判定（404）→ 选模板（展示 ∩ 用户策略）→
+允许集合为空（403）→ 并发校验 → 建 / 复用会话 → manifest token → 字幕（subtitles=false 则不下发 url）
+```
+
+成本：
+
+- `play` 多读一次 `users` 行——当前是在「需要新建会话」时才读，改为入口处读一次（点查，毫秒级）；
+- `/v1/media` 多一次 `proceed/` 前缀列举（只对**策略受限**的用户做；策略为默认的用户走原路径，零新增成本）；
+- 清单 / 密钥 / 字幕的 `tpl` 校验沿用 30s 配置刷新副本（ADR-0017 / ADR-0015），不做每请求查库；收敛上界 30s，可接受。
+
+## 6. 待确认（拍板后关闭）
+
+| # | 问题 | 现状建议 |
+|---|---|---|
+| A | `mode=categories` 是「选中分类及其子孙」还是「仅这些分类本身」 | 含子孙（与列表筛选一致，运营心智统一） |
+| B | 列表范围是否也要管 `/v1/media/{id}` 详情与海报 URL | 管。详情 404；海报 URL 只在列表 / 详情响应里出现，范围外即拿不到 |
+| C | `subtitles=false` 时 `play` 的 `subtitles[]` 返回空数组还是带 `url:""` 的轨道 | 返回带 `url:""` 的轨道（播放端能显示「本账号无字幕」而不是猜），SDK 侧按空 `url` 隐藏菜单 |
+| D | 「一套产物都不给」是否要显式模式 | v1 不做；要「不给播」用列表范围 `none` |
+| E | 策略变更是否强制吊销该用户会话 | 不吊销（下一个请求即按新策略判定，不会违反策略；吊销会打断正在看的人） |
+| F | 是否需要「策略模板 / 分组」以便批量套用 | v1 不做，逐用户配置；用户量上来再加 |
+| G | `list_scope` 是否支持按标签 | v1 只支持分类（标签未实体化，ADR-0016） |
+
+## 7. 落地清单（实现时按此顺序）
+
+### 7.1 数据层
+
+- `packages/db/prisma/{mysql,sqlite}` 两份 schema 同步：`users.distribution_policy`（Json?）、`users.concurrency_mode`（String @default("limit")）；`task db:parity` 必过；
+- 迁移（MySQL）`2026xxxx_users_distribution_policy`：只加列、带默认，既有行不受影响；`task db:generate` 后跑 `task db:push`（SQLite）；
+- 分发端 `internal/store`：`User` 读模型补两列（`UserByUsername` / `UserByID`）。
+
+### 7.2 契约
+
+- `packages/contracts`：`DistributionPolicySchema`（判别联合 + 归一化前置处理）、`UserDTO.distribution_policy` / `concurrency_mode`、`UpdateUserRequest` 增可选字段、`DistributionOptionsResponse`（分类树扁平行 + 转码模板列表）；
+- 新增错误码 `template_not_allowed` / `subtitle_not_allowed` 到 `@openvod/shared ERROR_CODES`，Go `internal/contracts` 手工对齐；
+- **不进 Go 生成清单**：策略 DTO 仅管理端消费（与用户组同规则，spec.md §7.8）；分发端在 Go 侧手写解析 + 单测。
+
+### 7.3 分发端（`apps/delivery`）
+
+- `internal/server/distribution_policy.go`：策略解析 / 归一化 / 分类集合判定（纯函数，配单测表）；
+- `handleMediaList`：策略受限时走「列举 + 探测允许产物」的过滤分支；
+- `handleMediaDetail`：范围判定；
+- `handlePlay`：范围判定 → 模板候选收窄 → 空集合 403 → 并发按 `concurrency_mode` 判定 → 字幕按 `subtitles` 决定是否签 URL；
+- `handleManifestMaster` / `handleManifestVariant` / `handleKey`：校验 token 的 `tpl` 命中策略；
+- `handleSubtitle`：`subtitles=false` → 403；
+- `internal/store`：`ListReady` 多取 `category_id`（分类判定用）。
+
+### 7.4 管理端（`apps/admin`）
+
+- `apps/admin/src/lib/users.ts`：DTO 映射与更新逻辑新增两字段（`distribution_policy` 传 `null` = 恢复默认）；
+- `PATCH /api/admin/users/{id}` 审 extended：detail 带策略摘要（分类 ID 列表 / 模板数 / 字幕开关 / 并发模式）；
+- 新增 `GET /api/admin/distribution-options`：分类树（含路径）、转码模板列表（id / name），供表单选择，只读；
+- `UsersManager.tsx`：新增「分发策略」抽屉 / 弹窗——列表范围（全部 / 指定分类多选 TreeSelect / 不允许任何媒资三态）、允许播放的转码产物（多选，空 = 全部）、字幕可访问性（开关）、并发（不限 / 上限数值），保存前做失效引用标红。
+
+### 7.5 文档回填（实现完成后）
+
+- `docs/vod/intent.md`「用户管理」段落补「分发策略」与其实现状态行；
+- `docs/vod/spec.md` §2.1.1 补策略规则、§6.3 补「用户策略收窄」、§7.5 补字幕两态；
+- `docs/vod/api.md` §1.7 补字段与新端点、§2.1 / §2.2 补过滤与错误码、§3.2 补审计 detail、§3.3 划掉相应未实现项；
+- `docs/vod/README.md` ADR 索引补 ADR-0022（状态改「已接受」）。
+
+## 8. 验收
+
+1. 默认用户（策略 `NULL`）：列表 / 播放 / 字幕行为与现在**逐字一致**（回归测试重点）；
+2. `mode=none`：列表 `200` 空数组；猜 ID 调详情 / play → `404`；已签发的旧清单 token 请求 → 403；
+3. `mode=categories`（父分类）：该分类及子孙媒资可见，兄弟分类不可见；分类删除后集合清空 → 列表空且不报错；
+4. 模板白名单：`play` 的 `templates[]` 只剩允许项；显式请求被排除的 `template_id` → `403 template_not_allowed`；改白名单后旧清单链接立即 403；
+5. 字幕关闭：`play` 的 `subtitles[].url` 为空、`.vtt` 直连 → `403 subtitle_not_allowed`；
+6. 并发：`concurrency_mode=unlimited` 时列值不生效；`limit` 时超限 `409 session_limit`；
+7. 策略写坏（非法 JSON / 失效分类 ID）：播放不中断，按 §3.2 归一化降级；
+8. `task db:parity`、`bun test`、`go -C apps/delivery test ./...`、CI 门禁全绿。

@@ -347,7 +347,8 @@ describe("distribution policy", () => {
   it("新建即可配策略与并发模式，DTO 原样返回", async () => {
     const { deps } = makeDeps();
     const policy = {
-      list_scope: { mode: "categories" as const, category_ids: ["c1"] },
+      list_scope: { mode: "categories" as const, category_ids: ["c1"], media_ids: [] as string[] },
+      allow_list: true,
       template_ids: ["t1"],
       subtitles: false,
     };
@@ -391,6 +392,26 @@ describe("distribution policy", () => {
         template_ids: ["t1"],
         subtitles: false,
       }),
-    ).toEqual({ list_mode: "categories", category_count: 2, template_count: 1, subtitles: false });
+    ).toEqual({
+      list_mode: "categories",
+      category_count: 2,
+      media_count: 0,
+      allow_list: true,
+      template_count: 1,
+      subtitles: false,
+    });
+    expect(
+      summarizePolicy({
+        list_scope: { mode: "media", media_ids: ["m1", "m2"] },
+        allow_list: false,
+      }),
+    ).toEqual({
+      list_mode: "media",
+      category_count: 0,
+      media_count: 2,
+      allow_list: false,
+      template_count: 0,
+      subtitles: true,
+    });
   });
 });

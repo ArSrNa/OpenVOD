@@ -19,17 +19,27 @@ func TestParseDistributionPolicy(t *testing.T) {
 		{
 			name: "categories 带 ID",
 			raw:  `{"list_scope":{"mode":"categories","category_ids":["c1","c2"]}}`,
-			want: distributionPolicy{ListMode: listModeCategories, CategoryIDs: []string{"c1", "c2"}, Subtitles: true},
+			want: distributionPolicy{ListMode: listModeCategories, CategoryIDs: []string{"c1", "c2"}, AllowList: true, Subtitles: true},
 		},
 		{
 			name: "categories 空 ID = none",
 			raw:  `{"list_scope":{"mode":"categories","category_ids":[]}}`,
-			want: distributionPolicy{ListMode: listModeNone, Subtitles: true},
+			want: distributionPolicy{ListMode: listModeNone, AllowList: true, Subtitles: true},
+		},
+		{
+			name: "media 带 ID（去重）",
+			raw:  `{"list_scope":{"mode":"media","media_ids":["m1","m2","m1"]}}`,
+			want: distributionPolicy{ListMode: listModeMedia, MediaIDs: []string{"m1", "m2"}, AllowList: true, Subtitles: true},
+		},
+		{
+			name: "media 空 ID = none",
+			raw:  `{"list_scope":{"mode":"media","media_ids":[]}}`,
+			want: distributionPolicy{ListMode: listModeNone, AllowList: true, Subtitles: true},
 		},
 		{
 			name: "none 忽略 ID",
 			raw:  `{"list_scope":{"mode":"none","category_ids":["c1"]}}`,
-			want: distributionPolicy{ListMode: listModeNone, Subtitles: true},
+			want: distributionPolicy{ListMode: listModeNone, AllowList: true, Subtitles: true},
 		},
 		{
 			name: "非法 mode = all",
@@ -37,19 +47,24 @@ func TestParseDistributionPolicy(t *testing.T) {
 			want: defaultDistributionPolicy(),
 		},
 		{
+			name: "allow_list false",
+			raw:  `{"allow_list":false}`,
+			want: distributionPolicy{ListMode: listModeAll, AllowList: false, Subtitles: true},
+		},
+		{
 			name: "模板白名单去重 + 去空",
 			raw:  `{"template_ids":["c1","c1"," "]}`,
-			want: distributionPolicy{ListMode: listModeAll, TemplateIDs: []string{"c1"}, Subtitles: true},
+			want: distributionPolicy{ListMode: listModeAll, AllowList: true, TemplateIDs: []string{"c1"}, Subtitles: true},
 		},
 		{
 			name: "空模板数组 = 不限制",
 			raw:  `{"template_ids":[],"subtitles":false}`,
-			want: distributionPolicy{ListMode: listModeAll, Subtitles: false},
+			want: distributionPolicy{ListMode: listModeAll, AllowList: true, Subtitles: false},
 		},
 		{
 			name: "字幕 false",
 			raw:  `{"subtitles":false}`,
-			want: distributionPolicy{ListMode: listModeAll, Subtitles: false},
+			want: distributionPolicy{ListMode: listModeAll, AllowList: true, Subtitles: false},
 		},
 	}
 	for _, tc := range cases {
@@ -58,8 +73,14 @@ func TestParseDistributionPolicy(t *testing.T) {
 			if got.ListMode != tc.want.ListMode || got.Subtitles != tc.want.Subtitles {
 				t.Fatalf("got %+v, want %+v", got, tc.want)
 			}
+			if got.AllowList != tc.want.AllowList {
+				t.Fatalf("allow_list got %v, want %v", got.AllowList, tc.want.AllowList)
+			}
 			if len(got.CategoryIDs) != len(tc.want.CategoryIDs) {
 				t.Fatalf("category ids got %v, want %v", got.CategoryIDs, tc.want.CategoryIDs)
+			}
+			if len(got.MediaIDs) != len(tc.want.MediaIDs) {
+				t.Fatalf("media ids got %v, want %v", got.MediaIDs, tc.want.MediaIDs)
 			}
 			if len(got.TemplateIDs) != len(tc.want.TemplateIDs) {
 				t.Fatalf("template ids got %v, want %v", got.TemplateIDs, tc.want.TemplateIDs)
@@ -167,5 +188,36 @@ func TestDistributionScopeRestricted(t *testing.T) {
 		ListMode: listModeAll, TemplateIDs: []string{"c1"}, Subtitles: true,
 	}}).Restricted() {
 		t.Error("模板白名单应算受限")
+	}
+}
+
+func TestDistributionScopeMedia(t *testing.T) {
+	p := distributionPolicy{
+		ListMode: listModeMedia, MediaIDs: []string{"m1", "m2"}, AllowList: true, Subtitles: true,
+	}
+	s := newDistributionScope(p, nil, false)
+	if !s.AllowsMedia("m1", "root") || !s.AllowsMedia("m2", "sibling") {
+		t.Error("白名单内的媒资应可播放（不受分类影响）")
+	}
+	if s.AllowsMedia("m3", "root") {
+		t.Error("白名单外的媒资不应可播放")
+	}
+	if !s.ListAllowed() {
+		t.Error("默认应允许获取列表")
+	}
+}
+
+func TestListAllowedFalse(t *testing.T) {
+	s := distributionScope{policy: distributionPolicy{
+		ListMode: listModeAll, AllowList: false, Subtitles: true,
+	}}
+	if s.ListAllowed() {
+		t.Error("关闭后不应允许获取列表")
+	}
+	if !s.AllowsMedia("m1", "root") {
+		t.Error("关闭列表不应影响按媒资 ID 播放")
+	}
+	if !s.Restricted() {
+		t.Error("关闭列表应算受限")
 	}
 }

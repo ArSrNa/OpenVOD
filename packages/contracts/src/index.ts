@@ -662,32 +662,39 @@ export const MAX_CONCURRENT_SESSIONS_MAX = 10_000;
 
 // ---- 用户级分发策略（ADR-0022，2026-11-26）----
 
-/** 列表范围模式：全部 / 指定分类（含子孙）/ 一条都不给 */
-export const DISTRIBUTION_LIST_MODES = ["all", "categories", "none"] as const;
+/** 允许播放范围：全部 / 指定分类（含子孙）/ 指定媒资 / 一条都不给 */
+export const DISTRIBUTION_LIST_MODES = ["all", "categories", "media", "none"] as const;
 
 /** 并发模式：limit = 取 max_concurrent_sessions；unlimited = 不限 */
 export const CONCURRENCY_MODES = ["limit", "unlimited"] as const;
 
-/** 列表范围：category_ids 仅在 mode=categories 时生效（该模式必须至少选一个分类） */
+/** category_ids 仅 mode=categories 生效，media_ids 仅 mode=media 生效（对应模式至少选一个） */
 export const DistributionListScope = z
   .object({
     mode: z.enum(DISTRIBUTION_LIST_MODES).default("all"),
     category_ids: z.array(z.string()).default([]),
+    media_ids: z.array(z.string()).default([]),
   })
   .refine((v) => v.mode !== "categories" || v.category_ids.length > 0, {
     message: "选择「指定分类」时至少需要一个分类",
     path: ["category_ids"],
+  })
+  .refine((v) => v.mode !== "media" || v.media_ids.length > 0, {
+    message: "选择「指定媒资」时至少需要一个媒资",
+    path: ["media_ids"],
   });
 
 /**
  * 用户级分发策略（分发端强制，ADR-0022）：
- *   - list_scope：列表范围；category_ids 含子孙分类；
+ *   - list_scope：允许播放范围；category_ids 含子孙分类；media_ids 精确指定媒资；
+ *   - allow_list：是否允许获取列表；关闭后仍可按 ID 播放，但列表为空；
  *   - template_ids：null / [] = 不限制；非空 = 允许播放的转码模板白名单；
  *   - subtitles：字幕可访问性（两态）。
  * 分发端对 NULL / 脏值按最宽松降级，绝不让播放因策略解析失败中断。
  */
 export const DistributionPolicy = z.object({
-  list_scope: DistributionListScope.default({ mode: "all", category_ids: [] }),
+  list_scope: DistributionListScope.default({ mode: "all", category_ids: [], media_ids: [] }),
+  allow_list: z.boolean().default(true),
   template_ids: z.array(z.string()).nullable().default(null),
   subtitles: z.boolean().default(true),
 });

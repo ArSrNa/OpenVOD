@@ -343,13 +343,16 @@ export const defaultUserDeps: UserDeps = {
 export function summarizePolicy(policy: unknown): Record<string, unknown> | null {
   if (!policy || typeof policy !== "object") return null;
   const p = policy as {
-    list_scope?: { mode?: string; category_ids?: unknown };
+    list_scope?: { mode?: string; category_ids?: unknown; media_ids?: unknown };
+    allow_list?: unknown;
     template_ids?: unknown;
     subtitles?: unknown;
   };
   return {
     list_mode: p.list_scope?.mode ?? "all",
     category_count: Array.isArray(p.list_scope?.category_ids) ? p.list_scope.category_ids.length : 0,
+    media_count: Array.isArray(p.list_scope?.media_ids) ? p.list_scope.media_ids.length : 0,
+    allow_list: p.allow_list !== false,
     template_count: Array.isArray(p.template_ids) ? p.template_ids.length : 0,
     subtitles: p.subtitles !== false,
   };

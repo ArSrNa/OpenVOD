@@ -182,6 +182,11 @@ func (a *api) handleMediaList(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// allow_list=false：仍可按 ID 播放，但不下发列表（200 空列表，与 mode=none 同口径）
+	if !scope.ListAllowed() {
+		writeJSON(w, http.StatusOK, contracts.PageResponse{Items: []contracts.Item{}, NextCursor: nil})
+		return
+	}
 	rows, err := a.o.DB.ListReady(ctx, limit)
 	if err != nil {
 		a.o.Logger.Error("查询媒资列表失败", "err", err)
@@ -190,9 +195,9 @@ func (a *api) handleMediaList(w http.ResponseWriter, r *http.Request) {
 	}
 	items := make([]contracts.Item, 0, len(rows))
 	for i := range rows {
-		// 分发策略（ADR-0022）：范围外直接不出现；范围内但没有任何允许产物的也剔除，
+		// 分发策略（ADR-0022）：播放范围外直接不出现；范围内但没有任何允许产物的也剔除，
 		// 保证「列表里点得进去就放得了」（delivery-policy.md §4.1）
-		if scope.CategoryFiltered() && !scope.AllowsCategory(rows[i].CategoryID.String) {
+		if !scope.AllowsMedia(rows[i].ID, rows[i].CategoryID.String) {
 			continue
 		}
 		if len(scope.policy.TemplateIDs) > 0 && !a.mediaHasAllowedProduct(ctx, &rows[i], scope.policy.TemplateIDs) {
@@ -219,8 +224,8 @@ func (a *api) handleMediaDetail(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, contracts.Internal, "查询媒资失败")
 		return
 	}
-	// 列表范围外的媒资按「不存在」处理：不泄露存在性，海报 URL 同样拿不到（ADR-0022 §6 B）
-	if !scope.AllowsCategory(media.CategoryID.String) {
+	// 播放范围外的媒资按「不存在」处理：不泄露存在性，海报 URL 同样拿不到（ADR-0022 §6 B）
+	if !scope.AllowsMedia(media.ID, media.CategoryID.String) {
 		writeError(w, http.StatusNotFound, contracts.NotFound, "媒资不存在")
 		return
 	}
@@ -306,8 +311,8 @@ func (a *api) handlePlay(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, contracts.NotPlayable, "媒资尚未就绪（转码中或失败）")
 		return
 	}
-	// 列表范围外：与详情一致返回 404（不泄露存在性），知道 ID 也绕不过去
-	if !scope.AllowsCategory(media.CategoryID.String) {
+	// 播放范围外：与详情一致返回 404（不泄露存在性），知道 ID 也绕不过去
+	if !scope.AllowsMedia(media.ID, media.CategoryID.String) {
 		writeError(w, http.StatusNotFound, contracts.NotFound, "媒资不存在")
 		return
 	}

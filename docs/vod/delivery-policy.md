@@ -13,8 +13,9 @@
 
 | 设置 | 口径 |
 |---|---|
-| 列表范围 | 指定分类（含子孙）/ 全部 / 一条都不给 |
-| 并发数 | 沿用 `max_concurrent_sessions`，界面并入同一面板 |
+| 允许播放范围 | 指定分类（含子孙）/ 指定媒资 / 全部 / 一条都不给 |
+| 允许获取列表 | 开 = 按播放范围展示列表；关 = 不返回列表，但范围内媒资仍可按 ID 播放 |
+| 并发数 / 并发模式 | 在编辑用户里配，不并入分发策略面板 |
 | 允许播放的转码产物 | 从转码模板取白名单（空 = 不限制） |
 | 字幕可访问性 | 可拿 / 不可拿两态（暂定） |
 
@@ -26,7 +27,7 @@ SDK 侧只消费结果，不感知配置，行为约定见 §9；SDK 文档同�
 
 ## 1. 一句话
 
-在管理台「用户管理」为每个播放端用户配一份**分发策略**——能拿哪些媒资（分类 / 全部 / 一条不给）、能放哪几套转码产物、能不能拿字幕、并发上限——由**分发端强制**，管理端只负责配置。
+在管理台「用户管理」为每个播放端用户配一份**分发策略**——能播哪些媒资（分类 / 指定媒资 / 全部 / 一条不给）、能不能获取列表、能放哪几套转码产物、能不能拿字幕——由**分发端强制**，管理端只负责配置。并发上限仍归编辑用户。
 
 ## 2. 为什么放在用户上
 
@@ -53,9 +54,11 @@ SDK 侧只消费结果，不感知配置，行为约定见 §9；SDK 文档同�
 ```jsonc
 {
   "list_scope": {
-    "mode": "all",              // all | categories | none
-    "category_ids": ["cmue…"]   // 仅 mode=categories 时生效，含子孙分类
+    "mode": "all",              // all | categories | media | none
+    "category_ids": ["cmue…"],  // 仅 mode=categories 时生效，含子孙分类
+    "media_ids": ["m…"]         // 仅 mode=media 时生效，按 ID 精确匹配
   },
+  "allow_list": true,            // true | false；false = 不返回列表，但仍可播放
   "template_ids": null,          // null 或 [] = 不限制；非空 = 转码模板白名单
   "subtitles": true              // true | false
 }
@@ -67,8 +70,10 @@ SDK 侧只消费结果，不感知配置，行为约定见 §9；SDK 文档同�
 |---|---|
 | 列为 `NULL` / 空串 / 非法 JSON / 非对象 | `{ mode: "all", template_ids: null, subtitles: true }` |
 | `list_scope` 缺失或 `mode` 非法 | `mode: "all"` |
-| `mode = "all"` / `"none"` | 忽略 `category_ids` |
-| `mode = "categories"` 且 `category_ids` 为空 | **等价于 `none`**（不可见任何媒资；表单禁止保存此组合，读路径仍容错） |
+| `mode = "all"` / `"none"` | 忽略 `category_ids` / `media_ids` |
+| `mode = "categories"` 且 `category_ids` 为空 | **等价于 `none`**（不可播任何媒资；表单禁止保存此组合，读路径仍容错） |
+| `mode = "media"` 且 `media_ids` 为空 | 同上，等价于 `none` |
+| `allow_list` 缺失 / 非布尔 | 按 `true` 处理 |
 | `template_ids` 非数组 / 含非字符串 | 丢弃非法项；结果为空 → 视为不限制 |
 | `subtitles` 非布尔 | 按 `true` 处理 |
 
@@ -78,9 +83,9 @@ SDK 侧只消费结果，不感知配置，行为约定见 §9；SDK 文档同�
 
 | 层 | 行为 | 失败 / 命中表现 |
 |---|---|---|
-| `GET /v1/media` | 只返回 `list_scope` 允许的媒资 | `mode=none` → `200 {items: [], next_cursor: null}`（空列表是正常语义，不报错） |
-| `GET /v1/media/{id}` | 范围外 | `404 not_found`「媒资不存在」（不泄露存在性）；海报 URL 只随列表 / 详情下发，不单独签发（§6 B） |
-| `POST /v1/media/{id}/play` | 范围外 → 404；范围内但**没有任何允许的产物** → 403 | `403 forbidden`，code `template_not_allowed` |
+| `GET /v1/media` | `allow_list=true` 时只返回播放范围内媒资 | `allow_list=false` 或 `mode=none` → `200 {items: [], next_cursor: null}`（空列表是正常语义，不报错） |
+| `GET /v1/media/{id}` | 播放范围外 | `404 not_found`「媒资不存在」（不泄露存在性）；不受 `allow_list` 影响 |
+| `POST /v1/media/{id}/play` | 播放范围外 → 404；范围内但**没有任何允许的产物** → 403 | `403 forbidden`，code `template_not_allowed`；不受 `allow_list` 影响 |
 | 清单 / 子清单 / 密钥 | 签名 token 里的 `tpl` 必须命中策略 | `403 forbidden`（`template_not_allowed`）；`tpl=""`（旧布局）在 `template_ids` 非空时一律拒绝 |
 | `.vtt` 字幕 | `subtitles=false` | `403 forbidden`，code `subtitle_not_allowed`；`play` 不再下发轨道的 `url`（`subtitles[]` 仍返回轨道元信息，`url` 为空字符串），播放端因此不提供字幕菜单 |
 
@@ -89,8 +94,8 @@ SDK 侧只消费结果，不感知配置，行为约定见 §9；SDK 文档同�
 1. **列表里出现的媒资必须放得了**：`/v1/media` 过滤时同步剔除「范围内但无任何允许产物」的媒资（判定 = `proceed/{id}/` 下模板子树 ∩ 展示白名单 ∩ 用户模板策略 ≠ ∅）。代价是一次前缀列举，见 §5。
 2. **默认产物被策略排除时**：按 ADR-0021 的优先级链继续找下一个允许的候选（媒资级默认 → 全局默认 → 排序首项，均在允许集合内），全部不允许才 403。
 3. **`templates[]` 只列允许项**：`play` 返回的清晰度列表 = 展示白名单 ∩ 用户模板策略；被策略排除的产物**不能**用显式 `template_id` 播放（与 ADR-0021「展示 ≠ 鉴权」的关键差异：展示设置不承担鉴权，用户策略承担）。
-4. **分类取子树并集**：`mode=categories` 时，选中分类及其全部子孙下的媒资可见（与 §8.1 列表筛选口径一致；历史空分类的媒资归默认分类「其他」，按「其他」判定即可）。
-5. **分类 / 模板被删**：读路径忽略失效 ID。`mode=categories` 且集合清空 → 不可见任何媒资（列表空）；`template_ids` 失效项清空 → 不限制。**刻意不对称**：列表范围写错最多是「看不到」，模板白名单写错不能反手放开。
+4. **分类取子树并集**：`mode=categories` 时，选中分类及其全部子孙下的媒资可播（与 §8.1 列表筛选口径一致；历史空分类的媒资归默认分类「其他」，按「其他」判定即可）；`mode=media` 按 `media_ids` 精确匹配，忽略分类。
+5. **引用被删**：读路径忽略失效 ID。`mode=categories` / `mode=media` 集合清空 → 不可播任何媒资（列表空）；`template_ids` 失效项清空 → 不限制。**刻意不对称**：播放范围写错最多是「看不到」，模板白名单写错不能反手放开。
 6. **并发**：新建会话前判定——`concurrency_mode=unlimited` 或 `max_concurrent_sessions=0` → 不检查；否则 `CountActiveSessions ≥ 上限` → `409 session_limit`。复用已有会话（幂等分支）不受影响。
 7. **封禁 / 重置口令**：`status` 与吊销语义不变（ADR-0007），策略不参与。
 
@@ -99,7 +104,7 @@ SDK 侧只消费结果，不感知配置，行为约定见 §9；SDK 文档同�
 `play` 目前的顺序是：读媒资 → 选模板 → 建 / 复用会话 → 签 manifest token → 签字幕 URL。新策略插入位置：
 
 ```
-读 users（策略 + 并发）→ 读媒资 → 列表范围判定（404）→ 选模板（展示 ∩ 用户策略）→
+读 users（策略 + 并发）→ 读媒资 → 播放范围判定（404）→ 选模板（展示 ∩ 用户策略）→
 允许集合为空（403）→ 并发校验 → 建 / 复用会话 → manifest token → 字幕（subtitles=false 则不下发 url）
 ```
 
@@ -119,10 +124,12 @@ SDK 侧只消费结果，不感知配置，行为约定见 §9；SDK 文档同�
 | D | 「一套产物都不给」是否要显式模式 | **v1 不做**；要「不给播」用列表范围 `none` |
 | E | 策略变更是否强制吊销该用户会话 | **不吊销**（下一个请求即按新策略判定；吊销会打断正在看的人） |
 | F | 是否需要「策略模板 / 分组」以便批量套用 | **v1 不做**，逐用户配置 |
-| G | `list_scope` 是否支持按标签 | **v1 只支持分类**（标签未实体化，ADR-0016） |
+| G | `list_scope` 是否支持按标签 | **不支持标签**（标签未实体化，ADR-0016）；2026-11-27 补 `mode=media` 按媒资 ID 精确指定 |
 | H | 新建用户时能否直接配策略 | **能**，新建与编辑共用同一份表单与字段校验，避免「建完再改一次」 |
 | I | 用户列表是否显示策略摘要 | **显示**（列表范围 / 模板数 / 字幕开关 / 并发模式），否则看不出谁被限制 |
 | J | 受限用户拉列表时是否额外探测产物 | **做**，只对策略受限用户列举 `proceed/` 前缀（§5），默认用户零新增成本 |
+| K | 列表可见性与播放范围是否拆分 | **拆分**：`allow_list` 独立开关，关闭后可按 ID 播放但不返回列表（2026-11-27） |
+| L | 指定媒资怎么选 | 管理端弹窗列出媒资（封面 / 名称 / ID）多选，写入 `list_scope.media_ids`（2026-11-27） |
 
 ## 7. 落地清单
 
@@ -133,7 +140,7 @@ SDK 侧只消费结果，不感知配置，行为约定见 §9；SDK 文档同�
 | 数据 | 两份 schema 的 `users.concurrency_mode` / `distribution_policy`；迁移 `packages/db/prisma/migrations/20261126120000_user_distribution_policy` |
 | 契约 | `packages/contracts`（`DistributionPolicy` / `UserDTO` / `CreateUserRequest` / `UpdateUserRequest` / `DistributionOptionsResponse`）、`@openvod/shared ERROR_CODES`、Go `internal/contracts/ErrorEnvelope.go`；用户组不进 Go 生成清单 |
 | 分发端 | `internal/server/distribution_policy.go`（解析 / 分类闭包 / 模板判定）、`server.go`（`userScope` / `mediaHasAllowedProduct` / `templateAllowedForSession`）、`internal/store`（users 两列、`media.category_id`、`media_categories`、`SessionUserPolicy`） |
-| 管理端 | `src/lib/users.ts`、`/api/admin/users`、`/api/admin/distribution-options`、`UsersManager.tsx` |
+| 管理端 | `src/lib/users.ts`、`/api/admin/users`、`/api/admin/distribution-options`（含媒资精简清单）、`UsersManager.tsx`（分发策略独立弹窗 + 媒资选择弹窗） |
 | 测试 | `distribution_policy_test.go`、`store_sqlite_test.go`、`apps/admin/test/users.test.ts` |
 
 ### 7.1 数据层
@@ -193,6 +200,7 @@ SDK 不知道自己被配了什么策略，也不做客户端过滤——只看�
 | 场景 | 观察结果 | SDK / 宿主处理 |
 |---|---|---|
 | 列表范围 `none` | `GET /v1/media` → `200 {items: [], next_cursor: null}` | 正常空态，不当错误、不重试 |
+| 列表开关关闭 | `GET /v1/media` → `200 {items: []}`；按 ID 详情 / play 仍可用 | 正常空态，不当错误 |
 | 详情 / play 越界 | `404 not_found` | 按「媒资不存在」处置，不回退、不重试 |
 | 产物被策略排除 | `templates[]` 只含允许项；显式 `template_id` → `403 template_not_allowed` | 清晰度菜单按 `templates[]` 渲染；该码不触发自动重签（重签结果不变） |
 | 策略收紧后的旧签名链接 | 清单 / 密钥 / `.vtt` → `403`（token 的 `tpl` 不在白名单） | `refresh()` 一次仍 403 即按终止错误上抛，不进重签循环 |
@@ -212,4 +220,5 @@ SDK 不知道自己被配了什么策略，也不做客户端过滤——只看�
 - **密钥 URL 带 `tpl`**：密钥请求原来没有模板维度，现在 `/key?t=…&tpl=…`；策略受限用户请求不带 `tpl` 的旧链接会 403（本来也该失效）。
 - **列表过滤在 `LIMIT` 之后**：受限用户单页条数可能少于 `limit`，不额外补页；策略受限才做产物探测，默认用户零新增成本。
 - **分类树加载失败按不可见处理**：策略为 `categories` 且分类表查询失败时，宁可列表为空也不放开（与 §4 的不对称容错一致）。
+- **列表开关只管列表**：`allow_list=false` 时列表接口直接返回空数组；详情 / play / 清单 / 密钥 / 字幕仍按播放范围与模板策略判定，不额外读分类树。
 - **失效引用**：分类 / 模板被删后，策略里残留的 ID 由分发端忽略（分类闭包只收现存节点，模板白名单只是不再命中），管理端表单只列出仍存在的项，不会再把失效 ID 写回去。

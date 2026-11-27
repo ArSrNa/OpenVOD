@@ -18,6 +18,7 @@ import {
   SettingOutlined,
   StopOutlined,
   ThunderboltOutlined,
+  VideoCameraOutlined,
 } from "@ant-design/icons";
 import { ProCard } from "@ant-design/pro-components";
 import {
@@ -47,12 +48,13 @@ import { useTableBodyHeight } from "./tableScroll";
 // ---- 与 contracts UserDTO 对应的客户端形状 ----
 
 type UserStatus = "ACTIVE" | "DISABLED";
-type ListMode = "all" | "categories" | "none";
+type ListMode = "all" | "categories" | "media" | "none";
 type ConcurrencyMode = "limit" | "unlimited";
 
 /** 用户级分发策略（ADR-0022，与 contracts DistributionPolicy 同形） */
 interface UserDistributionPolicy {
-  list_scope?: { mode?: ListMode; category_ids?: string[] };
+  list_scope?: { mode?: ListMode; category_ids?: string[]; media_ids?: string[] };
+  allow_list?: boolean;
   template_ids?: string[] | null;
   subtitles?: boolean;
 }
@@ -89,6 +91,8 @@ interface UserFormValues {
 interface PolicyFormValues {
   list_mode: ListMode;
   category_ids?: string[];
+  media_ids?: string[];
+  allow_list: boolean;
   template_ids?: string[];
   subtitles: boolean;
 }
@@ -105,9 +109,17 @@ interface TemplateOption {
   name: string;
 }
 
+interface MediaOption {
+  id: string;
+  title: string;
+  status: string;
+  has_poster: boolean;
+}
+
 interface DistributionOptions {
   categories: CategoryOption[];
   templates: TemplateOption[];
+  media: MediaOption[];
 }
 
 interface TreeSelectNode {
@@ -174,13 +186,21 @@ export function UsersManager() {
   const [resetPwdVisible, setResetPwdVisible] = useState(false);
   /** 吊销会话进行中的用户 id */
   const [revokingId, setRevokingId] = useState<string | null>(null);
-  /** 分发策略表单选项（分类树 + 转码模板，只读） */
-  const [options, setOptions] = useState<DistributionOptions>({ categories: [], templates: [] });
+  /** 分发策略表单选项（分类树 + 转码模板 + 媒资，只读） */
+  const [options, setOptions] = useState<DistributionOptions>({
+    categories: [],
+    templates: [],
+    media: [],
+  });
   /** 分发策略弹窗的目标用户 */
   const [policyTarget, setPolicyTarget] = useState<UserItem | null>(null);
   const [policyOpen, setPolicyOpen] = useState(false);
   const [policySaving, setPolicySaving] = useState(false);
+  /** 指定媒资选择弹窗：临时勾选，确认后写回策略表单 */
+  const [mediaPickerOpen, setMediaPickerOpen] = useState(false);
+  const [mediaPickerSelected, setMediaPickerSelected] = useState<string[]>([]);
   const listMode = Form.useWatch("list_mode", policyForm);
+  const selectedMediaIds = Form.useWatch("media_ids", policyForm);
   const concurrencyMode = Form.useWatch("concurrency_mode", form);
 
   /** 会话过期 / 未登录统一回登录页 */
@@ -222,7 +242,7 @@ export function UsersManager() {
         const data = (await res.json()) as DistributionOptions;
         if (!cancelled) setOptions(data);
       } catch (e) {
-        if (!cancelled) message.error(`读取分类 / 模板选项失败：${(e as Error).message}`);
+        if (!cancelled) message.error(`读取分发选项失败：${(e as Error).message}`);
       }
     })();
     return () => {
@@ -316,22 +336,41 @@ export function UsersManager() {
     policyForm.setFieldsValue({
       list_mode: policy?.list_scope?.mode ?? "all",
       category_ids: policy?.list_scope?.category_ids ?? [],
+      media_ids: policy?.list_scope?.media_ids ?? [],
+      allow_list: policy?.allow_list !== false,
       template_ids: policy?.template_ids ?? [],
       subtitles: policy?.subtitles !== false,
     });
     setPolicyOpen(true);
   };
 
+  /** 媒资选择器以策略表单当前值为初始勾选，确认后一次性写回 */
+  const openMediaPicker = () => {
+    setMediaPickerSelected(policyForm.getFieldValue("media_ids") ?? []);
+    setMediaPickerOpen(true);
+  };
+
+  const confirmMediaPicker = () => {
+    policyForm.setFieldValue("media_ids", mediaPickerSelected);
+    setMediaPickerOpen(false);
+  };
+
   const submitPolicy = async () => {
     if (!policyTarget) return;
     try {
       const values = await policyForm.validateFields();
+      if (values.list_mode === "media" && !values.media_ids?.length) {
+        message.warning("请至少选择一个媒资");
+        return;
+      }
       setPolicySaving(true);
       const policy: UserDistributionPolicy = {
         list_scope: {
           mode: values.list_mode,
           category_ids: values.list_mode === "categories" ? (values.category_ids ?? []) : [],
+          media_ids: values.list_mode === "media" ? (values.media_ids ?? []) : [],
         },
+        allow_list: values.allow_list,
         template_ids: values.template_ids?.length ? values.template_ids : null,
         subtitles: values.subtitles,
       };
@@ -523,24 +562,34 @@ export function UsersManager() {
     {
       title: "分发策略",
       key: "distribution_policy",
-      width: 220,
+      width: 260,
       render: (_, row) => {
         const policy = row.distribution_policy;
         const mode = policy?.list_scope?.mode ?? "all";
-        const listLabel =
+        const scopeLabel =
           mode === "none"
-            ? "不可见任何媒资"
+            ? "不可播任何媒资"
             : mode === "categories"
               ? `${policy?.list_scope?.category_ids?.length ?? 0} 个分类`
-              : "全部媒资";
-        const tags = [listLabel];
+              : mode === "media"
+                ? `${policy?.list_scope?.media_ids?.length ?? 0} 个媒资`
+                : "全部媒资";
+        const tags = [scopeLabel];
+        if (policy?.allow_list === false) tags.push("不提供列表");
         if (policy?.template_ids?.length) tags.push(`${policy.template_ids.length} 个模板`);
         else tags.push("全部模板");
         if (policy?.subtitles === false) tags.push("无字幕");
         return (
           <Space size={4} wrap>
             {tags.map((t) => (
-              <Tag key={t} color={mode === "none" || policy?.subtitles === false ? "orange" : undefined}>
+              <Tag
+                key={t}
+                color={
+                  mode === "none" || policy?.allow_list === false || policy?.subtitles === false
+                    ? "orange"
+                    : undefined
+                }
+              >
                 {t}
               </Tag>
             ))}
@@ -658,6 +707,36 @@ export function UsersManager() {
     },
   ];
 
+  const mediaColumns: ColumnsType<MediaOption> = [
+    {
+      title: "封面",
+      dataIndex: "id",
+      width: 88,
+      render: (id: string, row) =>
+        row.has_poster ? (
+          <img
+            src={`/api/admin/media/${encodeURIComponent(id)}/cover`}
+            alt=""
+            style={{ width: 64, height: 36, objectFit: "cover", borderRadius: 4 }}
+          />
+        ) : (
+          <div style={{ width: 64, height: 36, borderRadius: 4, background: "#f5f5f5" }} />
+        ),
+    },
+    {
+      title: "名称",
+      dataIndex: "title",
+      ellipsis: true,
+      render: (v: string) => v || <Typography.Text type="secondary">—</Typography.Text>,
+    },
+    {
+      title: "ID",
+      dataIndex: "id",
+      width: 160,
+      render: (v: string) => <Typography.Text code>{v}</Typography.Text>,
+    },
+  ];
+
   return (
     <ProCard bordered={false}>
       <Space style={{ marginBottom: 16 }} wrap>
@@ -684,7 +763,7 @@ export function UsersManager() {
           loading={loading}
           pagination={{ pageSize: 20, showTotal: (t) => `共 ${t} 个用户` }}
           size="middle"
-          scroll={{ x: 1600, y: bodyHeight }}
+          scroll={{ x: 1640, y: bodyHeight }}
           locale={{ emptyText: <Empty description="暂无用户，点击「新建用户」创建" /> }}
         />
       </div>
@@ -818,13 +897,14 @@ export function UsersManager() {
         <Form<PolicyFormValues> form={policyForm} layout="vertical" style={{ marginTop: 8 }}>
           <Form.Item
             name="list_mode"
-            label="允许获取的播放列表"
+            label="允许播放范围"
             tooltip="选择分类时包含该分类及其全部子分类"
           >
             <Select
               options={[
                 { value: "all", label: "全部媒资" },
                 { value: "categories", label: "指定分类（含子分类）" },
+                { value: "media", label: "指定媒资" },
                 { value: "none", label: "不允许任何媒资" },
               ]}
             />
@@ -847,6 +927,28 @@ export function UsersManager() {
               />
             </Form.Item>
           )}
+
+          {listMode === "media" && (
+            <Form.Item label="可播放媒资">
+              <Space wrap>
+                <Button icon={<VideoCameraOutlined />} onClick={openMediaPicker}>
+                  选择媒资
+                </Button>
+                <Typography.Text type="secondary">
+                  已选 {selectedMediaIds?.length ?? 0} 个
+                </Typography.Text>
+              </Space>
+            </Form.Item>
+          )}
+
+          <Form.Item
+            name="allow_list"
+            label="允许获取媒资列表"
+            valuePropName="checked"
+            tooltip="关闭后无法获取列表，不影响媒资播放"
+          >
+            <Switch />
+          </Form.Item>
 
           <Form.Item
             name="template_ids"
@@ -871,6 +973,30 @@ export function UsersManager() {
             <Switch />
           </Form.Item>
         </Form>
+      </Modal>
+
+      <Modal
+        title="选择媒资"
+        open={mediaPickerOpen}
+        width={860}
+        onOk={confirmMediaPicker}
+        onCancel={() => setMediaPickerOpen(false)}
+        destroyOnHidden
+        okText="确定"
+      >
+        <Table<MediaOption>
+          rowKey="id"
+          columns={mediaColumns}
+          dataSource={options.media}
+          rowSelection={{
+            selectedRowKeys: mediaPickerSelected,
+            onChange: (keys) => setMediaPickerSelected(keys as string[]),
+          }}
+          pagination={{ pageSize: 10, showTotal: (t) => `共 ${t} 个媒资` }}
+          size="small"
+          scroll={{ y: 420 }}
+          locale={{ emptyText: <Empty description="暂无媒资" /> }}
+        />
       </Modal>
 
       <Modal

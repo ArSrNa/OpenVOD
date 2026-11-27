@@ -142,7 +142,7 @@ root 下按资产类别分四个分区，互不嵌套：
 - 用户表由管理端全量 CRUD，分发端 login 只读校验（`status=ACTIVE` 才允许登录）；已下发分片 token 在自身 `exp` 内仍有效（ADR-0006 已声明接受），吊销只影响新请求；
 - 口令只写不读：接口入参只接受明文口令并即时 bcrypt 摘要，响应与契约**均无口令 / 哈希字段**；`max_concurrent_sessions` 为 `0` 表示不限制（ADR-0007）；
 - 管理端用户（`admin_users` + better-auth Cookie 会话）与播放端用户（`users` + ES256 JWT）是两套体系，切勿混用。
-- **分发策略（2026-11-26 已实现；ISSUE #66 / [delivery-policy.md](./delivery-policy.md) / ADR-0022）**：`users.distribution_policy` 承载列表范围（全部 / 指定分类**含子孙** / 一条都不给）、允许播放的转码模板白名单（空 = 不限制）、字幕可访问性（可拿 / 不可拿）；`users.concurrency_mode`（`limit` | `unlimited`）与 `max_concurrent_sessions` 共同决定并发上限。策略在分发端逐层强制（列表 / 详情与海报 / play / 清单 / 密钥 / 字幕），默认值全部最宽松，未配置即保持现状；改策略不吊销会话，下一请求生效。管理端新建用户即可配置，用户列表展示策略摘要。规则细则见 delivery-policy.md §3~§6。
+- **分发策略（2026-11-26 已实现，2026-11-27 补充；ISSUE #66 / [delivery-policy.md](./delivery-policy.md) / ADR-0022）**：`users.distribution_policy` 承载允许播放范围（全部 / 指定分类**含子孙** / 指定媒资 / 一条都不给）、能否获取列表（`allow_list`，关闭后仍可按 ID 播放）、允许播放的转码模板白名单（空 = 不限制）、字幕可访问性（可拿 / 不可拿）；`users.concurrency_mode`（`limit` | `unlimited`）与 `max_concurrent_sessions` 共同决定并发上限。策略在分发端逐层强制（列表 / 详情与海报 / play / 清单 / 密钥 / 字幕），默认值全部最宽松，未配置即保持现状；改策略不吊销会话，下一请求生效。管理端在用户列表操作里单独设置策略，列表展示策略摘要。规则细则见 delivery-policy.md §3~§6。
 
 ### 2.1.2 系统设置（system_settings，2026-09-22 按 ADR-0015 修订）
 

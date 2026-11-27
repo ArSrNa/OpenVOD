@@ -50,6 +50,10 @@ export interface UserRow {
   displayName: string | null;
   status: string;
   maxConcurrentSessions: number;
+  /** 并发模式：limit / unlimited（ADR-0022） */
+  concurrencyMode: string;
+  /** 分发策略 JSON（ADR-0022）；null = 全部最宽松 */
+  distributionPolicy: unknown;
   lastLoginAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
@@ -62,6 +66,9 @@ export interface UserWriteData {
   displayName?: string | null;
   status?: UserStatusValue;
   maxConcurrentSessions?: number;
+  concurrencyMode?: string;
+  /** null = 恢复默认（全部最宽松） */
+  distributionPolicy?: unknown;
 }
 
 export interface UserDeps {
@@ -101,6 +108,9 @@ function toDto(row: UserRow, activeSessions: number): z.infer<typeof UserDTO> {
     display_name: row.displayName,
     status: row.status as UserStatusValue,
     max_concurrent_sessions: row.maxConcurrentSessions,
+    concurrency_mode: row.concurrencyMode === "unlimited" ? "unlimited" : "limit",
+    // 存什么回什么（NULL = 全部最宽松）；分发端负责脏值降级
+    distribution_policy: (row.distributionPolicy ?? null) as z.infer<typeof UserDTO>["distribution_policy"],
     active_sessions: activeSessions,
     last_login_at: row.lastLoginAt ? row.lastLoginAt.toISOString() : null,
     created_at: row.createdAt.toISOString(),
@@ -144,6 +154,9 @@ export async function createUser(body: unknown, deps: UserDeps): Promise<z.infer
       displayName,
       status: input.status,
       maxConcurrentSessions: input.max_concurrent_sessions,
+      concurrencyMode: input.concurrency_mode,
+      // 新建即可配策略（ADR-0022 §6 H）；未填 = NULL = 全部最宽松
+      distributionPolicy: input.distribution_policy ?? null,
     });
     // 新建用户的会话数必然为 0；DISABLED 创建的账号本就不可登录
     return toDto(row, 0);
@@ -178,6 +191,11 @@ export async function updateUser(
   if (input.status !== undefined) data.status = input.status;
   if (input.max_concurrent_sessions !== undefined) {
     data.maxConcurrentSessions = input.max_concurrent_sessions;
+  }
+  if (input.concurrency_mode !== undefined) data.concurrencyMode = input.concurrency_mode;
+  // 分发策略：缺省 = 不修改；显式 null = 恢复默认（全部最宽松）
+  if (input.distribution_policy !== undefined) {
+    data.distributionPolicy = input.distribution_policy;
   }
 
   // ADR-0007：封禁用户 → 登录拒绝 + **全会话吊销**（只在 ACTIVE → DISABLED 跳变时执行一次）
@@ -320,6 +338,25 @@ export const defaultUserDeps: UserDeps = {
   },
   hashPassword,
 };
+
+/** 审计用的策略摘要：只留形状与数量，不落完整分类 / 模板清单 */
+export function summarizePolicy(policy: unknown): Record<string, unknown> | null {
+  if (!policy || typeof policy !== "object") return null;
+  const p = policy as {
+    list_scope?: { mode?: string; category_ids?: unknown; media_ids?: unknown };
+    allow_list?: unknown;
+    template_ids?: unknown;
+    subtitles?: unknown;
+  };
+  return {
+    list_mode: p.list_scope?.mode ?? "all",
+    category_count: Array.isArray(p.list_scope?.category_ids) ? p.list_scope.category_ids.length : 0,
+    media_count: Array.isArray(p.list_scope?.media_ids) ? p.list_scope.media_ids.length : 0,
+    allow_list: p.allow_list !== false,
+    template_count: Array.isArray(p.template_ids) ? p.template_ids.length : 0,
+    subtitles: p.subtitles !== false,
+  };
+}
 
 /** 业务错误 → 统一错误信封响应 */
 export function userErrorResponse(e: unknown): NextResponse {

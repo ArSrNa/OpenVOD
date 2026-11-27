@@ -1,7 +1,7 @@
 // Package token 分发端签名 token（ADR-0006 §4）
 //
 //	token  = b64url(JSON(payload)) + "." + b64url(HMAC-SHA256(key, payload))
-//	payload = {ver, typ, mid, sid, exp, kid}（字段顺序即规范）
+//	payload = {ver, typ, mid, sid, uid, exp, kid}（字段顺序即规范；sid / uid 为空时字段整体缺失）
 //
 // 与 packages/crypto/src/token.ts 互通，向量见 packages/crypto/fixtures/crypto-v1.json。
 // 共享形态（ADR-0009 2026-11-13 修订）：Sid 省略（omitempty，字段整体缺失）= 不绑会话的
@@ -33,6 +33,8 @@ type Payload struct {
 	Typ string `json:"typ"`
 	Mid string `json:"mid"`
 	Sid string `json:"sid,omitempty"` // 空串序列化为字段缺失（共享 token，字幕专用）
+	// Uid 字幕 token 的账号维度（ADR-0022：字幕可访问性按用户开关）；其余 typ 恒空
+	Uid string `json:"uid,omitempty"`
 	Exp int64  `json:"exp"`
 	Kid string `json:"kid"`
 }

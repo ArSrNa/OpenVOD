@@ -79,6 +79,7 @@
 
 - admin 检测到未初始化（如 `system_settings` 无 `setup_completed` 标记）→ 引导页逐步配置：存储（local / S3 凭据）→ 播放域名（可后补）→ 可选 OIDC；密钥类若用户不填则**自动生成**（better-auth secret、URL sign key 随机生成后封装入库）；
 - 完成后写入 `setup_completed`，未完成前 `/api/admin/*` 业务端点与播放链路拒绝服务（安全失败），仅向导与登录可用；
+- 完成向导同时准备播放链路：缺 ACTIVE 行时生成 ES256 JWT 签名密钥（ADR-0007）；`users` 空表时创建默认播放账号 `preview`（随机口令，只在完成页展示一次），并把该账号写入 `delivery_preview_username` / `delivery_preview_password` 供管理端预览使用。已有密钥 / 用户 / 预览配置一律不覆盖；
 - **升级兼容**：已有部署启动时做一次性导入——env 中存在的旧键值 seed 进 `system_settings`（明文键直写、密钥键封装后写）并标记完成，此后 env 同名键不再生效（DB 唯一真源，UI 显示来源）。
 
 ### 生效方式（取代原「生效时延」节的适用范围）

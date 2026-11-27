@@ -4,7 +4,13 @@
 //   POST  创建：username + password（bcrypt cost 12）→ 默认 ACTIVE；用户名冲突 409
 import { NextRequest, NextResponse } from "next/server";
 import { apiJson, auditAction, getAdminSession, unauthorized } from "@/lib/api";
-import { createUser, defaultUserDeps, listUsers, userErrorResponse } from "@/lib/users";
+import {
+  createUser,
+  defaultUserDeps,
+  listUsers,
+  summarizePolicy,
+  userErrorResponse,
+} from "@/lib/users";
 
 export const dynamic = "force-dynamic";
 
@@ -28,6 +34,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       username: user.username,
       status: user.status,
       max_concurrent_sessions: user.max_concurrent_sessions,
+      concurrency_mode: user.concurrency_mode,
+      distribution_policy: summarizePolicy(user.distribution_policy),
     });
     return apiJson({ item: user }, 201);
   } catch (e) {

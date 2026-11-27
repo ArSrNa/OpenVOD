@@ -1,7 +1,7 @@
 "use client";
 
 // 播放端用户管理页（/users，ADR-0004 `users` 表；ADR-0007 账户域）：
-//   列表 / 新建 / 编辑（展示名 / 状态 / 并发上限）/ 重置密码 / 吊销会话 / 删除。
+//   列表 / 新建 / 编辑（展示名 / 状态 / 并发上限）/ 分发策略（列表操作里的独立设置）/ 重置密码 / 吊销会话 / 删除。
 // 与 admin_users（better-auth 控制台账号）是两套体系，本页只管播放端用户（App 登录账号）。
 //
 // 关键安全口径（ADR-0007，服务端强制，UI 只做提示）：
@@ -15,6 +15,7 @@ import {
   KeyOutlined,
   PlusOutlined,
   ReloadOutlined,
+  SettingOutlined,
   StopOutlined,
   ThunderboltOutlined,
 } from "@ant-design/icons";
@@ -22,7 +23,6 @@ import { ProCard } from "@ant-design/pro-components";
 import {
   App,
   Button,
-  Divider,
   Empty,
   Form,
   Input,
@@ -83,6 +83,10 @@ interface UserFormValues {
   max_concurrent_sessions: number;
   status: UserStatus;
   concurrency_mode: ConcurrencyMode;
+}
+
+/** 分发策略独立设置表单值 */
+interface PolicyFormValues {
   list_mode: ListMode;
   category_ids?: string[];
   template_ids?: string[];
@@ -152,6 +156,7 @@ export function UsersManager() {
   const tableRef = useRef<HTMLDivElement>(null);
   const bodyHeight = useTableBodyHeight(tableRef);
   const [form] = Form.useForm<UserFormValues>();
+  const [policyForm] = Form.useForm<PolicyFormValues>();
   const [items, setItems] = useState<UserItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [keyword, setKeyword] = useState("");
@@ -171,7 +176,11 @@ export function UsersManager() {
   const [revokingId, setRevokingId] = useState<string | null>(null);
   /** 分发策略表单选项（分类树 + 转码模板，只读） */
   const [options, setOptions] = useState<DistributionOptions>({ categories: [], templates: [] });
-  const listMode = Form.useWatch("list_mode", form);
+  /** 分发策略弹窗的目标用户 */
+  const [policyTarget, setPolicyTarget] = useState<UserItem | null>(null);
+  const [policyOpen, setPolicyOpen] = useState(false);
+  const [policySaving, setPolicySaving] = useState(false);
+  const listMode = Form.useWatch("list_mode", policyForm);
   const concurrencyMode = Form.useWatch("concurrency_mode", form);
 
   /** 会话过期 / 未登录统一回登录页 */
@@ -236,10 +245,6 @@ export function UsersManager() {
       max_concurrent_sessions: 0,
       status: "ACTIVE",
       concurrency_mode: "limit",
-      list_mode: "all",
-      category_ids: [],
-      template_ids: [],
-      subtitles: true,
     });
     setCreatePwdVisible(false);
     setModalOpen(true);
@@ -247,7 +252,6 @@ export function UsersManager() {
 
   const openEdit = (item: UserItem) => {
     setEditing(item);
-    const policy = item.distribution_policy;
     form.setFieldsValue({
       // 用户名 / 口令不在编辑弹窗内：改用户名等同换账号（历史会话 / 播放记录都归属旧身份），
       // 当前里程碑以「新建 + 删除」替代；口令走独立的「重置密码」动作。
@@ -256,10 +260,6 @@ export function UsersManager() {
       max_concurrent_sessions: item.max_concurrent_sessions,
       status: item.status,
       concurrency_mode: item.concurrency_mode ?? "limit",
-      list_mode: policy?.list_scope?.mode ?? "all",
-      category_ids: policy?.list_scope?.category_ids ?? [],
-      template_ids: policy?.template_ids ?? [],
-      subtitles: policy?.subtitles !== false,
     });
     setCreatePwdVisible(false);
     setModalOpen(true);
@@ -270,21 +270,11 @@ export function UsersManager() {
       const values = await form.validateFields();
       setSaving(true);
       const isCreate = !editing;
-      // 分发策略（ADR-0022）：列表范围 / 允许的转码模板 / 字幕；模板留空 = 不限制
-      const policy: UserDistributionPolicy = {
-        list_scope: {
-          mode: values.list_mode,
-          category_ids: values.list_mode === "categories" ? (values.category_ids ?? []) : [],
-        },
-        template_ids: values.template_ids?.length ? values.template_ids : null,
-        subtitles: values.subtitles,
-      };
       const payload: Record<string, unknown> = {
         display_name: values.display_name?.trim() || null,
         max_concurrent_sessions: values.max_concurrent_sessions ?? 0,
         status: values.status,
         concurrency_mode: values.concurrency_mode ?? "limit",
-        distribution_policy: policy,
       };
       if (isCreate) {
         payload.username = values.username?.trim();
@@ -319,6 +309,54 @@ export function UsersManager() {
     }
   };
 
+  /** 分发策略独立设置：与编辑用户解耦，单独弹窗保存 */
+  const openPolicy = (item: UserItem) => {
+    setPolicyTarget(item);
+    const policy = item.distribution_policy;
+    policyForm.setFieldsValue({
+      list_mode: policy?.list_scope?.mode ?? "all",
+      category_ids: policy?.list_scope?.category_ids ?? [],
+      template_ids: policy?.template_ids ?? [],
+      subtitles: policy?.subtitles !== false,
+    });
+    setPolicyOpen(true);
+  };
+
+  const submitPolicy = async () => {
+    if (!policyTarget) return;
+    try {
+      const values = await policyForm.validateFields();
+      setPolicySaving(true);
+      const policy: UserDistributionPolicy = {
+        list_scope: {
+          mode: values.list_mode,
+          category_ids: values.list_mode === "categories" ? (values.category_ids ?? []) : [],
+        },
+        template_ids: values.template_ids?.length ? values.template_ids : null,
+        subtitles: values.subtitles,
+      };
+      const res = await fetch(`/api/admin/users/${policyTarget.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ distribution_policy: policy }),
+      });
+      if (res.status === 401) {
+        handleUnauthorized();
+        return;
+      }
+      if (!res.ok) throw new Error(await parseError(res));
+      message.success(`「${policyTarget.username}」分发策略已保存`);
+      setPolicyOpen(false);
+      setPolicyTarget(null);
+      await reload();
+    } catch (e) {
+      if ((e as { errorFields?: unknown }).errorFields) return; // 表单校验错误，弹窗内提示
+      message.error((e as Error).message);
+    } finally {
+      setPolicySaving(false);
+    }
+  };
+
   const openResetPassword = (item: UserItem) => {
     setPwdTarget(item);
     pwdForm.resetFields();
@@ -331,7 +369,7 @@ export function UsersManager() {
     const generated = generatePassword(12);
     form.setFieldValue("password", generated);
     setCreatePwdVisible(true);
-    void form.validateFields(["password"]).catch(() => {}); // 重新校验，清掉此前的校验红字
+    void form.validateFields(["password"]).catch(() => { }); // 重新校验，清掉此前的校验红字
   };
 
   /** 随机生成 12 位新口令：填入「重置密码」表单（含确认框）并展开明文 */
@@ -340,7 +378,7 @@ export function UsersManager() {
     pwdForm.setFieldValue("password", generated);
     pwdForm.setFieldValue("confirm", generated);
     setResetPwdVisible(true);
-    void pwdForm.validateFields(["password", "confirm"]).catch(() => {});
+    void pwdForm.validateFields(["password", "confirm"]).catch(() => { });
   };
 
   const submitResetPassword = async () => {
@@ -557,12 +595,20 @@ export function UsersManager() {
     {
       title: "操作",
       key: "actions",
-      width: 260,
+      width: 330,
       fixed: "right",
       render: (_, row) => (
         <Space size={4} wrap>
           <Button type="link" size="small" icon={<EditOutlined />} onClick={() => openEdit(row)}>
             编辑
+          </Button>
+          <Button
+            type="link"
+            size="small"
+            icon={<SettingOutlined />}
+            onClick={() => openPolicy(row)}
+          >
+            分发策略
           </Button>
           <Button
             type="link"
@@ -638,7 +684,7 @@ export function UsersManager() {
           loading={loading}
           pagination={{ pageSize: 20, showTotal: (t) => `共 ${t} 个用户` }}
           size="middle"
-          scroll={{ x: 1530, y: bodyHeight }}
+          scroll={{ x: 1600, y: bodyHeight }}
           locale={{ emptyText: <Empty description="暂无用户，点击「新建用户」创建" /> }}
         />
       </div>
@@ -756,15 +802,24 @@ export function UsersManager() {
               />
             </Form.Item>
           </Space>
+        </Form>
+      </Modal>
 
-          <Divider orientation="left" plain style={{ margin: "8px 0 16px" }}>
-            分发策略
-          </Divider>
-
+      <Modal
+        title={`分发策略：${policyTarget?.username ?? ""}`}
+        open={policyOpen}
+        width={560}
+        confirmLoading={policySaving}
+        onOk={() => void submitPolicy()}
+        onCancel={() => setPolicyOpen(false)}
+        destroyOnHidden
+        okText="保存"
+      >
+        <Form<PolicyFormValues> form={policyForm} layout="vertical" style={{ marginTop: 8 }}>
           <Form.Item
             name="list_mode"
             label="允许获取的播放列表"
-            tooltip="选择分类时包含该分类及其全部子分类；策略在分发端强制，知道媒资 ID 也绕不过去"
+            tooltip="选择分类时包含该分类及其全部子分类"
           >
             <Select
               options={[
@@ -796,12 +851,12 @@ export function UsersManager() {
           <Form.Item
             name="template_ids"
             label="允许播放的转码产物"
-            tooltip="留空 = 全部模板；被排除的产物即使显式指定也不能播放"
+            tooltip="默认全部模板"
           >
             <Select
               mode="multiple"
               allowClear
-              placeholder="留空 = 不限制"
+              placeholder="默认不限制"
               options={templateOptions}
               optionFilterProp="label"
             />
@@ -809,19 +864,12 @@ export function UsersManager() {
 
           <Form.Item
             name="subtitles"
-            label="字幕可访问性"
+            label="允许查看字幕"
             valuePropName="checked"
-            tooltip="关闭后播放接口不下发字幕地址，字幕请求返回 403"
+            tooltip="关闭后用户无法访问字幕"
           >
-            <Switch checkedChildren="可访问" unCheckedChildren="不可访问" />
+            <Switch />
           </Form.Item>
-
-          {editing && (
-            <Typography.Paragraph type="secondary" style={{ marginBottom: 0, fontSize: 12 }}>
-              用户名与口令不在此处修改：改用户名等同更换账号身份（历史会话 / 播放记录均归属旧身份），
-              请「新建 + 删除」；口令请用行内「重置密码」。
-            </Typography.Paragraph>
-          )}
         </Form>
       </Modal>
 

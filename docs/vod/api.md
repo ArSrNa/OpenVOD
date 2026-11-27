@@ -70,7 +70,7 @@
 |---|---|---|
 | `GET /healthz` | 无 | `200 {"ok":true,"db":<bool>}`（`db` 仅观测，不影响状态码） |
 | `GET /api/setup` | 无 | 未初始化：`200 {setup_completed:false, master_keys_ok, master_keys_error, master_keys_hint, master_keys_versions, storage_configured}`；已完成：`403 forbidden`「系统已完成初始化」 |
-| `POST /api/setup` | 无 | 首次启动向导：JSON body 必填 `s3_endpoint / s3_bucket / s3_access_key_id / s3_secret_access_key`，可选 `s3_region / s3_force_path_style / storage_root_prefix / storage_cdn_base_url / playback_base_url / admin_email / admin_password / admin_name`；返回 `200 {setup_completed:true, admin_error:null\|string}`；已完成再调用 → `403 forbidden` |
+| `POST /api/setup` | 无 | 首次启动向导：JSON body 必填 `s3_endpoint / s3_bucket / s3_access_key_id / s3_secret_access_key`，可选 `s3_region / s3_force_path_style / storage_root_prefix / storage_cdn_base_url / playback_base_url / admin_email / admin_password / admin_name`；返回 `200 {setup_completed:true, admin_error:null\|string, playback_account:null\|{username,password}, playback_error:null\|string}`（首次初始化自动生成 JWT 签名密钥，空库时创建默认播放账号 `preview` 并写入管理端预览配置；`playback_account` 只在本次响应返回一次）；已完成再调用 → `403 forbidden` |
 | `/api/auth/*` | — | better-auth 挂载点（`GET`/`POST`）。登录页用 `POST /api/auth/sign-in/email`（审计 `console.login` / 失败 `console.login_failed`）；`sign-up` 被显式拒绝（`FORBIDDEN`「管理端不开放注册」）；OIDC 走 `POST /api/auth/sign-in/social` + `GET /api/auth/callback/generic-oidc`；登录设置页用 `GET /api/auth/list-accounts`（探测本地密码账号）与 `POST /api/auth/change-password`（body `{currentPassword, newPassword, revokeOtherSessions:true}`，管理员自助重置密码、吊销其他会话）；`sign-out` / `get-session` 为 better-auth 默认路径 |
 | `/api/admin/*`（未实现路径） | 会话 | `501 {error:{code:"not_implemented", ...}}`（catch-all 占位） |
 

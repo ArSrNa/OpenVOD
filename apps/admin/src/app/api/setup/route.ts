@@ -7,6 +7,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@openvod/db";
 import { apiJson, apiError } from "@/lib/api";
 import { getAuth } from "@/lib/auth";
+import { bootstrapFirstRunPlayback } from "@/lib/first-run-playback";
 import {
   completeSetup,
   getMasterKeysDiagnostic,
@@ -70,7 +71,22 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         adminError = (e as Error).message;
       }
     }
-    return apiJson({ ...result, admin_error: adminError });
+    // 首次启动自动准备播放链路：JWT 签名密钥 + 默认播放账号 + 管理端预览配置。
+    // 失败不回滚初始化，凭据只在本次响应里返回一次。
+    let playbackAccount: Awaited<ReturnType<typeof bootstrapFirstRunPlayback>> = null;
+    let playbackError: string | null = null;
+    try {
+      playbackAccount = await bootstrapFirstRunPlayback();
+    } catch (e) {
+      console.error("[setup] 首次启动播放链路准备失败:", e);
+      playbackError = "自动准备失败";
+    }
+    return apiJson({
+      ...result,
+      admin_error: adminError,
+      playback_account: playbackAccount,
+      playback_error: playbackError,
+    });
   } catch (e) {
     return settingsErrorResponse(e);
   }

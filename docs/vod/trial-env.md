@@ -84,10 +84,10 @@ bun scripts/dev.ts --env-file .env.trial status             # 四行 running（w
 | 项 | 值 |
 |---|---|
 | 管理台 | CNB 预览：`$CNB_VSCODE_PROXY_URI` 的 `{{port}}` 换 `ADMIN_PORT`（默认 8787）；本机则 `http://127.0.0.1:8787` |
-| 首次初始化 | 打开管理台自动进 `/setup` 向导：S3 参数填 **RustFS**——端点 `http://127.0.0.1:9002`、桶（先在 RustFS 控制台创建同名桶）、AK/SK 见 `.run/infra.env`；向导里可顺便创建首个管理员（email + 密码 ≥8 位） |
+| 首次初始化 | 打开管理台自动进 `/setup` 向导：S3 参数填 **RustFS**——端点 `http://127.0.0.1:9002`、桶（先在 RustFS 控制台创建同名桶）、AK/SK 见 `.run/infra.env`；向导里可顺便创建首个管理员（email + 密码 ≥8 位）。完成后自动生成播放签名密钥和默认播放账号 `preview`（随机口令只在完成页展示一次），管理端播放预览开箱可用 |
 | RustFS 控制台 | `sh scripts/compose-infra.sh url`（CNB 预览地址推导）；本机 `http://127.0.0.1:9003` |
 | 分发端 | `http://127.0.0.1:9000`（`DELIVERY_LISTEN`）；CNB 上需在 WebIDE 的 PORTS 面板添加 |
-| 播放演示 App | `http://127.0.0.1:3100`（`PLAYER_PORT`）；CNB 预览：`{{port}}` 换 `PLAYER_PORT`。**免登录**（服务端用预览账号自动换 JWT）——预览账号用 `bun apps/admin/scripts/bootstrap-playback.ts <用户名> <口令≥8位>` 创建（已配 `DELIVERY_PREVIEW_*` 时自动复用）；未配时页面会明确给出配置说明 |
+| 播放演示 App | `http://127.0.0.1:3100`（`PLAYER_PORT`）；CNB 预览：`{{port}}` 换 `PLAYER_PORT`。**免登录**（服务端用预览账号自动换 JWT）——需把向导展示的默认账号填进 `PLAYER_PREVIEW_*`（或 `DELIVERY_PREVIEW_*`）并重启 player；也可用 `bun apps/admin/scripts/bootstrap-playback.ts <用户名> <口令≥8位>` 新建专用账号；未配时页面会明确给出配置说明 |
 | 凭据文件 | `.run/infra.env`（MySQL 口令 + RustFS AK/SK）、`.env.trial`（DB 连接串 + MASTER_KEYS）：均 600 且已 gitignore |
 | 停止 / 清理 | 底座 `sh scripts/compose-infra.sh down`（保数据）/ `reset`（**删卷清数据**）；四端 `bun scripts/dev.ts stop` |
 
@@ -110,6 +110,6 @@ bun scripts/dev.ts --env-file .env.trial status             # 四行 running（w
 | admin 起不来：`Cannot find module '../generated/sqlite'` | 漏了 `task db:generate`，两份客户端都要 |
 | 向导页报 MASTER_KEYS 未配置 / 非法 | `.env.trial` 的 `MASTER_KEYS` 格式问题（`init-env` 已自动处理占位值），dev-workflow §8 有逐条自查 |
 | 登录 403 Invalid origin | CNB 预览网关会改写 Origin，见 dev-workflow §8 对应条目 |
-| 分发端 login 返回 503 未配置 JWT 签名密钥 | 向导完成后跑 `bun apps/admin/scripts/bootstrap-playback.ts <用户> <密码≥8位>` 引导播放链路（含签名密钥 + 播放端用户） |
+| 分发端 login 返回 503 未配置 JWT 签名密钥 | 先确认 `/setup` 已走完（向导会自动生成签名密钥）；若跳过向导，跑 `bun apps/admin/scripts/bootstrap-playback.ts <用户> <密码≥8位>` 补生成 |
 | player 打开提示「未配置预览播放账号」（501） | 在 `.env.trial` 配置 `PLAYER_PREVIEW_USERNAME` / `PLAYER_PREVIEW_PASSWORD`（或复用 `DELIVERY_PREVIEW_*`），账号用上述 `bootstrap-playback.ts` 创建，再重启 player |
 | player 列表加载失败 / 播放一直转圈 | ①业务 API / 清单 / 密钥 / 字幕经 `/api/delivery` **同源代理**（spec.md §11.9）：先确认分发端在跑（`curl http://127.0.0.1:9000/healthz`）且 player 服务端能访问 `DELIVERY_BASE_URL`（浏览器无需直连分发端，也不再需要 `DELIVERY_CORS_ORIGINS`）；②分片仍由浏览器直连对象存储——RustFS 对象桶 CORS 放行 player 源站，且该端点对浏览器可达（CNB 预览需在 PORTS 面板暴露 `INFRA_S3_PORT`） |

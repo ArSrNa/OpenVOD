@@ -191,8 +191,10 @@ bun scripts/dev.ts stop                 # 停止（worker → player → deliver
 
 ### 5.3 播放链路本地调试（M3；规则见 spec.md §6）
 
+`/setup` 向导完成时会生成 JWT 签名密钥，空库时创建默认播放账号 `preview`（随机口令只在向导完成页展示一次），并把该账号写入管理端预览配置。需要额外账号或重置口令时才跑引导脚本：
+
 ```bash
-# 1) 引导（幂等）：生成 JWT 签名密钥（入 signing_keys）+ 创建/重置播放端用户
+# 1) 引导（幂等）：新增 JWT 签名密钥 / 创建或重置播放端用户
 bun apps/admin/scripts/bootstrap-playback.ts demo <密码≥8位>
 
 # 2) 分发端：读取 DATABASE_URL；需要最小权限时给该进程传受限账号的值
@@ -208,7 +210,7 @@ MF=$(curl -s -X POST localhost:9000/v1/media/<媒资id>/play -H "authorization: 
 ffprobe "$MF" && ffmpeg -i "$MF" -c copy /tmp/out.mp4
 ```
 
-- **管理端「产物 → 播放」预览**：分发端地址在「系统设置 → 播放设置 → 分发端公开地址」填（`.env` 的 `DELIVERY_BASE_URL` 只作兜底，两处皆空则预览 501，**不再回退 `127.0.0.1`**）；预览账号 `delivery_preview_username` / `delivery_preview_password` 同理（env `DELIVERY_PREVIEW_*` 兜底，账号用 `bun apps/admin/scripts/bootstrap-playback.ts preview <密码>` 创建，建议专用）；管理端后端经**播放器 SDK**（`openvod-jssdk` password 模式，token 缓存与重登由 SDK 治理）以该账号换签名主清单 URL，浏览器用 hls.js 直连分发端播放（解密仍在浏览器本地）。未配置时预览接口返回 501，其余管理功能不受影响；
+- **管理端「产物 → 播放」预览**：分发端地址在「系统设置 → 播放设置 → 分发端公开地址」填（`.env` 的 `DELIVERY_BASE_URL` 只作兜底，两处皆空则预览 501，**不再回退 `127.0.0.1`**）；预览账号 `delivery_preview_username` / `delivery_preview_password` 同理（向导已自动配好默认账号，可在设置页改；env `DELIVERY_PREVIEW_*` 兜底，额外账号用 `bun apps/admin/scripts/bootstrap-playback.ts preview <密码>` 创建）；管理端后端经**播放器 SDK**（`openvod-jssdk` password 模式，token 缓存与重登由 SDK 治理）以该账号换签名主清单 URL，浏览器用 hls.js 直连分发端播放（解密仍在浏览器本地）。未配置时预览接口返回 501，其余管理功能不受影响；
 - 无 token 拉清单 / 取密钥 → 403 `bad_token`（P0 门禁语义）；密钥响应固定 16B + `no-store`；
 - token 以 query `t` 为主（改写后的清单里已自动带上）；App / hls.js 也可用 header `X-Playback-Token`（Safari 原生只能 query）；
 - 多套模板产物时 `play` 可带 `template_id`（不指定则取唯一产物或默认模板产物）；

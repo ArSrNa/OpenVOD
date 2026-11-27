@@ -22,5 +22,7 @@ const (
 	NotPlayable        Code = "not_playable"
 	RateLimited        Code = "rate_limited"
 	SessionLimit       Code = "session_limit"
+	SubtitleNotAllowed Code = "subtitle_not_allowed"
+	TemplateNotAllowed Code = "template_not_allowed"
 	Unauthorized       Code = "unauthorized"
 )

@@ -311,6 +311,7 @@ export interface PlayerSdkStorage {
 ## 6. 字幕
 
 - 轨道数据随 `handle.subtitles` 下发：`{ id, lang, label, is_default, url }`（同一枚 `typ=v` token 覆盖全部轨道；`url` 已带签名，spec.md §7.5）；
+- **`url === ""` 表示该账号无字幕权限**（分发策略 `subtitles=false`，ADR-0022）：SDK 在句柄里过滤掉这类轨道，宿主看到的就是「没有字幕」，不需要判空；
 - `fetchSubtitleText(track: PlaybackSubtitle, options?: { signal? })`：GET `track.url` → `text/vtt` 文本（响应 `no-store`，**SDK 不缓存**）；供宿主自行挂载或做文本处理；
 - 挂载方式由宿主 / 播放器决定（`<track>` / hls.js `addTextTrack` / ExoPlayer `MediaItem.SubtitleConfiguration`）；**换源 / 重签后 URL 变化，宿主必须以新 handle 重建轨道**（原生 `<track>` 改 `src` 不自动重载——apps/player 已有此经验）；
 - SDK 不做：字幕解析 / 重排 / 翻译 / 样式。
@@ -324,7 +325,8 @@ export interface PlayerSdkStorage {
 - `parseCustomMetadata(custom)`：`custom` 公开白名单（spec.md §8.4）的防御性解析，**收敛 apps/player `parseCustom` 语义**：
   - `category` 需 `id` 与 `path` 均为非空字符串，否则丢弃；`description` trim 后非空才保留；`tags` 丢弃空项、按首现去重；
   - 输入为 `null` / 非对象 / 脏结构 → 返回 `{}`，**解析失败不阻断播放**（容错口径同 §8.4）；
-- `poster_url` 为存储签名直出（`s3_presign` 下有效期 = `ManifestTTL`，默认 4h）——SDK 不缓存推断；长列表页图片过期后需重新拉取（文档提示）。
+- `poster_url` 为存储签名直出（`s3_presign` 下有效期 = `ManifestTTL`，默认 4h）——SDK 不缓存推断；长列表页图片过期后需重新拉取（文档提示）；
+- **分发策略**（ADR-0022）：策略受限账号的列表可能为空甚至恒空（`mode=none` → `200` 空页），详情 / play 越界 → `404 not_found`；两者都是正常业务结果，SDK 不报错、不重试、不做客户端过滤。
 
 ---
 
@@ -356,6 +358,8 @@ export class PlayerSdkError extends Error {
 | `bad_token` | SDK 资源请求自动重签一次 | 播放器内 403 → `handle.refresh()` 换源 |
 | `not_found` | 透传 | 媒资 / 轨道已删，回列表 |
 | `not_playable` | 透传 | 媒资未就绪 / 指定模板无产物（消息含可选值），回列表或换模板 |
+| `template_not_allowed` | 透传；**不自动重签** | 该账号无权播放此转码模板（ADR-0022），按 `templates[]` 换一个允许的；`templates[]` 为空说明策略与展示无交集 |
+| `subtitle_not_allowed` | 透传；不重试 | 该账号无字幕权限；句柄里 `url=""` 的轨道已被 SDK 过滤，正常走不到这里 |
 | `session_limit` | 透传 + hint | 等待会话过期 / 调大并发上限（`force_new` 不绕过，§4.5） |
 | `internal`（5xx / 网络） | 透传；GET 可按 `retries` 重试 | 展示错误 + 重试入口 |
 
@@ -431,6 +435,7 @@ export type PlayerSdkEvent =
 | T16 | 错误码覆盖 | `describeError` 覆盖契约 `ErrorCode` 全表（与 `@openvod/shared ERROR_CODES` 逐字一致，dev 依赖断言） |
 | T17 | 超时 / 网络失败 | `DeliveryError{code:"internal", status:0}`；GET 按 `retries` 重试 |
 | T18 | storage 注入 | 写 / 读 / 清除；切换身份清旧值；脏数据丢弃并重登 |
+| T19 | 分发策略受限 | `url=""` 轨道被过滤；`template_not_allowed` 不触发重签；列表空页不抛错 |
 
 ### 12.2 集成验收（体验环境，S3）
 

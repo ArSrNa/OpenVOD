@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Button, Card, Form, Input, Steps, Switch, Typography, App as AntApp, theme } from "antd";
+import { Alert, Button, Card, Form, Input, Modal, Steps, Switch, Typography, App as AntApp, theme } from "antd";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
@@ -42,6 +42,7 @@ export function SetupWizard() {
     const [step, setStep] = useState(0);
     const [submitting, setSubmitting] = useState(false);
     const [envCheck, setEnvCheck] = useState<EnvCheck>({ kind: "pending" });
+    const [playbackAccount, setPlaybackAccount] = useState<{ username: string; password: string } | null>(null);
 
     useEffect(() => {
         let cancelled = false;
@@ -102,13 +103,23 @@ export function SetupWizard() {
                 }),
             });
             const body = (await res.json().catch(() => null)) as
-                | { admin_error?: string | null; error?: { message?: string } }
+                | {
+                      admin_error?: string | null;
+                      playback_account?: { username: string; password: string } | null;
+                      playback_error?: string | null;
+                      error?: { message?: string };
+                  }
                 | null;
             if (res.ok && body) {
                 if (body.admin_error) {
                     message.warning(`初始化完成，但首个管理员创建失败：${body.admin_error}`);
                 } else {
                     message.success("初始化完成，请使用管理员账号登录");
+                }
+                if (body.playback_error) message.warning("默认播放账号未创建，可在「用户」页手动创建");
+                if (body.playback_account) {
+                    setPlaybackAccount(body.playback_account);
+                    return;
                 }
                 router.push("/login");
                 router.refresh();
@@ -261,6 +272,34 @@ export function SetupWizard() {
                     </div>
                 </Form>
             </Card>
+            <Modal
+                open={Boolean(playbackAccount)}
+                title="默认播放账号"
+                okText="完成"
+                closable={false}
+                maskClosable={false}
+                onOk={() => {
+                    setPlaybackAccount(null);
+                    router.push("/login");
+                    router.refresh();
+                }}
+            >
+                <Typography.Paragraph style={{ marginBottom: 8 }}>
+                    用户名：{playbackAccount?.username}
+                </Typography.Paragraph>
+                <Typography.Paragraph>
+                    密码：{playbackAccount?.password}
+                </Typography.Paragraph>
+                <Button
+                    onClick={() =>
+                        navigator.clipboard?.writeText(
+                            `${playbackAccount?.username}\n${playbackAccount?.password}`,
+                        )
+                    }
+                >
+                    复制
+                </Button>
+            </Modal>
         </div>
     );
 }

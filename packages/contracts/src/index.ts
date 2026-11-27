@@ -660,6 +660,45 @@ export const USER_PASSWORD_MAX_LENGTH = 72;
 /** 并发播放会话上限上限值（ADR-0007：0 = 不限） */
 export const MAX_CONCURRENT_SESSIONS_MAX = 10_000;
 
+// ---- 用户级分发策略（ADR-0022，2026-11-26）----
+
+/** 允许播放范围：全部 / 指定分类（含子孙）/ 指定媒资 / 一条都不给 */
+export const DISTRIBUTION_LIST_MODES = ["all", "categories", "media", "none"] as const;
+
+/** 并发模式：limit = 取 max_concurrent_sessions；unlimited = 不限 */
+export const CONCURRENCY_MODES = ["limit", "unlimited"] as const;
+
+/** category_ids 仅 mode=categories 生效，media_ids 仅 mode=media 生效（对应模式至少选一个） */
+export const DistributionListScope = z
+  .object({
+    mode: z.enum(DISTRIBUTION_LIST_MODES).default("all"),
+    category_ids: z.array(z.string()).default([]),
+    media_ids: z.array(z.string()).default([]),
+  })
+  .refine((v) => v.mode !== "categories" || v.category_ids.length > 0, {
+    message: "选择「指定分类」时至少需要一个分类",
+    path: ["category_ids"],
+  })
+  .refine((v) => v.mode !== "media" || v.media_ids.length > 0, {
+    message: "选择「指定媒资」时至少需要一个媒资",
+    path: ["media_ids"],
+  });
+
+/**
+ * 用户级分发策略（分发端强制，ADR-0022）：
+ *   - list_scope：允许播放范围；category_ids 含子孙分类；media_ids 精确指定媒资；
+ *   - allow_list：是否允许获取列表；关闭后仍可按 ID 播放，但列表为空；
+ *   - template_ids：null / [] = 不限制；非空 = 允许播放的转码模板白名单；
+ *   - subtitles：字幕可访问性（两态）。
+ * 分发端对 NULL / 脏值按最宽松降级，绝不让播放因策略解析失败中断。
+ */
+export const DistributionPolicy = z.object({
+  list_scope: DistributionListScope.default({ mode: "all", category_ids: [], media_ids: [] }),
+  allow_list: z.boolean().default(true),
+  template_ids: z.array(z.string()).nullable().default(null),
+  subtitles: z.boolean().default(true),
+});
+
 /** 用户 DTO（绝不包含 password_hash：管理端无查看口令哈希的入口） */
 export const UserDTO = z.object({
   id: z.string(),
@@ -672,6 +711,10 @@ export const UserDTO = z.object({
     .int()
     .min(0)
     .max(MAX_CONCURRENT_SESSIONS_MAX),
+  /** 并发模式：unlimited 时忽略上限列（ADR-0022） */
+  concurrency_mode: z.enum(CONCURRENCY_MODES),
+  /** 用户级分发策略；null = 全部最宽松（改造前行为） */
+  distribution_policy: DistributionPolicy.nullable(),
   /** 未过期且未吊销的播放会话数（封禁 / 删除前的判断依据） */
   active_sessions: z.number().int(),
   /** 分发端 login 成功时刷新（ADR-0007） */
@@ -702,6 +745,10 @@ export const CreateUserRequest = z.object({
   /** 可选：缺省 / null / 空串 = 默认沿用用户名（业务侧归一，见 apps/admin/src/lib/users.ts） */
   display_name: z.string().trim().max(64).nullish(),
   max_concurrent_sessions: UserMaxConcurrentSessions.default(0),
+  /** 并发模式，缺省 limit（沿用上限列，ADR-0022） */
+  concurrency_mode: z.enum(CONCURRENCY_MODES).default("limit"),
+  /** 分发策略：缺省 null = 全部最宽松；新建即可配（§6 H） */
+  distribution_policy: DistributionPolicy.nullish(),
   status: z.enum(USER_STATUSES).default("ACTIVE"),
 });
 
@@ -711,6 +758,9 @@ export const UpdateUserRequest = z
     display_name: z.string().trim().max(64).nullable().optional(),
     status: z.enum(USER_STATUSES).optional(),
     max_concurrent_sessions: UserMaxConcurrentSessions.optional(),
+    concurrency_mode: z.enum(CONCURRENCY_MODES).optional(),
+    /** 传 null = 恢复默认（全部最宽松）；缺省 = 不修改 */
+    distribution_policy: DistributionPolicy.nullable().optional(),
   })
   .refine((v) => Object.keys(v).length > 0, { message: "没有需要更新的字段" });
 
@@ -722,6 +772,22 @@ export const ResetUserPasswordRequest = z.object({
 export const UserListResponse = z.object({
   total: z.number().int(),
   items: z.array(UserDTO),
+});
+
+/**
+ * 分发策略表单的只读选项（ADR-0022 §7）：
+ * 分类树扁平输出（parent_id 组树，含系统默认分类）+ 转码模板清单（id / name）。
+ */
+export const DistributionOptionsResponse = z.object({
+  categories: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      parent_id: z.string().nullable(),
+      is_system: z.boolean(),
+    }),
+  ),
+  templates: z.array(z.object({ id: z.string(), name: z.string() })),
 });
 
 // ---- 字幕轨道管理（spec.md §7；ADR-0009）----

@@ -14,6 +14,8 @@ export interface TokenPayload {
   mid: string;
   /** 会话 id；省略 = 共享 token（不绑会话，仅 typ=v 字幕） */
   sid?: string;
+  /** 账号 id；字幕 token 用于按用户判定字幕可访问性（ADR-0022），其余 typ 省略 */
+  uid?: string;
   /** Unix 秒 */
   exp: number;
   kid: string;

@@ -142,6 +142,7 @@ root 下按资产类别分四个分区，互不嵌套：
 - 用户表由管理端全量 CRUD，分发端 login 只读校验（`status=ACTIVE` 才允许登录）；已下发分片 token 在自身 `exp` 内仍有效（ADR-0006 已声明接受），吊销只影响新请求；
 - 口令只写不读：接口入参只接受明文口令并即时 bcrypt 摘要，响应与契约**均无口令 / 哈希字段**；`max_concurrent_sessions` 为 `0` 表示不限制（ADR-0007）；
 - 管理端用户（`admin_users` + better-auth Cookie 会话）与播放端用户（`users` + ES256 JWT）是两套体系，切勿混用。
+- **分发策略（2026-11-26 已实现，2026-11-27 补充；ISSUE #66 / [delivery-policy.md](./delivery-policy.md) / ADR-0022）**：`users.distribution_policy` 承载允许播放范围（全部 / 指定分类**含子孙** / 指定媒资 / 一条都不给）、能否获取列表（`allow_list`，关闭后仍可按 ID 播放）、允许播放的转码模板白名单（空 = 不限制）、字幕可访问性（可拿 / 不可拿）；`users.concurrency_mode`（`limit` | `unlimited`）与 `max_concurrent_sessions` 共同决定并发上限。策略在分发端逐层强制（列表 / 详情与海报 / play / 清单 / 密钥 / 字幕），默认值全部最宽松，未配置即保持现状；改策略不吊销会话，下一请求生效。管理端在用户列表操作里单独设置策略，列表展示策略摘要。规则细则见 delivery-policy.md §3~§6。
 
 ### 2.1.2 系统设置（system_settings，2026-09-22 按 ADR-0015 修订）
 
@@ -427,6 +428,8 @@ http / invoked 模式下 admin 经 `worker_notify_url` / `worker_notify_secret`�
 
 ### 6.3 模板产物选择（多套并存，ADR-0014 / ADR-0021）
 
+> **用户级分发策略在此处收窄候选（2026-11-26 已实现，ADR-0022）**：`users.distribution_policy.template_ids` 非空时，候选集合 = 展示白名单 ∩ 用户模板白名单；默认产物优先级链在**允许集合内**继续生效，全部不允许 → `403 forbidden`（`template_not_allowed`）。清单 / 密钥请求携带的 `tpl` 同样校验，策略收紧后旧链接立即失效。与 ADR-0021「展示设置不是鉴权手段」的分工：展示设置管「有什么」，用户策略管「这个用户能拿什么」，策略只收窄。
+
 **媒资级展示设置（2026-11-15 增，ADR-0021）**：`media.product_settings` 保存该媒资的 `visible_template_ids`（对播放端展示的白名单，`null` = 全部）与 `default_template_id`（进入后默认加载的产物，`null` = 未设置）。只有白名单内的产物参与 `templates[]` 与自动选择；显式指定被隐藏的产物仍可播放（管理端预览 / 老客户端兼容），并随本次响应一并返回。设置只影响展示与自动选择，不改变产物可访问性，不是鉴权手段。脏值 / 白名单与产物无交集一律降级为「全部展示」（可用性优先）。
 
 `play` 的 `template_id`（可选）：
@@ -619,6 +622,8 @@ t = ⌊(now + ttl) / ttl⌋ · ttl + ttl           # V：过期时刻；不论�
 - 不提供「按语言批量替换」「自动翻译 / 转写」等入口（非目标，intent.md）。
 
 ### 7.5 分发端 API（字幕链路）
+
+> **用户级分发策略（2026-11-26 已实现，ADR-0022）**：`users.distribution_policy.subtitles=false` 时 `play` 仍返回轨道但 `url` 为空字符串，`.vtt` 端点返回 `403 forbidden`（`subtitle_not_allowed`）。字幕 token 携带账号 `uid` 以支持逐用户判定。「能否拿」是唯一的策略维度，按语言 / 按轨道的粒度 v1 不做。
 
 | 端点 | 鉴权 | 说明 |
 |---|---|---|

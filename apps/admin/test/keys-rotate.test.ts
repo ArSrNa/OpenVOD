@@ -29,6 +29,7 @@ function makeTemplate(id: string, over: Partial<{ name: string; encrypt: boolean
     id,
     name: over.name ?? `模板 ${id}`,
     description: null,
+    kind: "VIDEO" as Template["kind"],
     keep_original: false,
     encrypt: over.encrypt ?? true,
     format: "HLS" as Template["format"],

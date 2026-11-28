@@ -21,6 +21,7 @@ import {
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { LyricsStage } from "@/components/LyricsStage";
 import { PlayerStage } from "@/components/PlayerStage";
 import {
   DeliveryError,
@@ -28,6 +29,7 @@ import {
   templateLabel,
   type MediaDetail,
   type PlaybackHandle,
+  type PlaybackLyric,
   type PlaybackSubtitle,
   type PlaybackTemplate,
 } from "openvod-jssdk";
@@ -46,6 +48,7 @@ interface PlaybackView {
   template_id: string;
   templates: PlaybackTemplate[];
   subtitles: PlaybackSubtitle[];
+  lyrics: PlaybackLyric[];
 }
 
 function snapshot(handle: PlaybackHandle): PlaybackView {
@@ -57,6 +60,7 @@ function snapshot(handle: PlaybackHandle): PlaybackView {
     template_id: handle.template_id,
     templates: handle.templates,
     subtitles: handle.subtitles,
+    lyrics: handle.lyrics,
   };
 }
 
@@ -141,6 +145,13 @@ export function PlayView({ mediaId }: { mediaId: string }) {
     }
   }, []);
 
+  /** 歌词原文：typ=l 共享 token 由 SDK 负责，403 bad_token 时自动重签重试一次 */
+  const fetchLyricsText = useCallback(async (track: PlaybackLyric, signal: AbortSignal) => {
+    const handle = handleRef.current;
+    if (!handle) throw new DeliveryError("internal", "播放会话已释放，请重新加载页面", 0);
+    return handle.fetchLyricsText(track, { signal });
+  }, []);
+
   const switchTemplate = useCallback(
     async (templateId: string) => {
       const handle = handleRef.current;
@@ -216,6 +227,13 @@ export function PlayView({ mediaId }: { mediaId: string }) {
         onLoadedMetadata={handleLoadedMetadata}
         onDiagnostic={setDiagnostic}
         audioOnly={detail.media_type === "AUDIO"}
+      />
+
+      <LyricsStage
+        tracks={view.lyrics}
+        mediaRef={videoRef}
+        fetchText={fetchLyricsText}
+        height={detail.media_type === "AUDIO" ? 420 : 360}
       />
 
       {diagnostic ? (

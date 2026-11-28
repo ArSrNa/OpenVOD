@@ -27,6 +27,11 @@ function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.length > 0;
 }
 
+/** 上传来源格式（ADR-0024）：未知值按 VTT 兜底，保证旧响应也能渲染 */
+function toSourceFormat(value: unknown): PlaybackSubtitle["source_format"] {
+  return value === "SRT" || value === "LRC" ? value : "VTT";
+}
+
 /** 响应侧防御：非法轨道条目直接丢弃（脏数据不阻断播放，容错口径同 spec.md §8.4） */
 export function sanitizeSubtitles(value: unknown): PlaybackSubtitle[] {
   if (!Array.isArray(value)) return [];
@@ -40,6 +45,7 @@ export function sanitizeSubtitles(value: unknown): PlaybackSubtitle[] {
       lang: typeof raw.lang === "string" ? raw.lang : "",
       label: typeof raw.label === "string" ? raw.label : "",
       is_default: raw.is_default === true,
+      source_format: toSourceFormat(raw.source_format),
       url: raw.url,
     });
   }

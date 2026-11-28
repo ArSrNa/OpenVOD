@@ -26,7 +26,7 @@ import {
   Typography,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTableBodyHeight } from "./tableScroll";
 import Link from "next/link";
 
@@ -65,6 +65,9 @@ interface TemplateItem {
   created_at: string;
   updated_at: string;
 }
+
+/** 列表类型筛选：全部 / 视频 / 音频 */
+type KindFilter = "ALL" | "VIDEO" | "AUDIO";
 
 /** 水印模板下拉的最小形状（对应 contracts WatermarkTemplateDTO 只需这几项） */
 interface WatermarkOption {
@@ -166,6 +169,7 @@ export function TemplatesManager() {
   const bodyHeight = useTableBodyHeight(tableRef);
   const [form] = Form.useForm<TemplateFormValues>();
   const [items, setItems] = useState<TemplateItem[]>([]);
+  const [kindFilter, setKindFilter] = useState<KindFilter>("ALL");
   const [watermarks, setWatermarks] = useState<WatermarkOption[]>([]);
   const [loading, setLoading] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
@@ -175,6 +179,11 @@ export function TemplatesManager() {
   const keepOriginal = Form.useWatch("keep_original", form);
   const bitrateMode = Form.useWatch("bitrate_mode", form);
   const formKind = Form.useWatch("kind", form);
+
+  const filteredItems = useMemo(
+    () => (kindFilter === "ALL" ? items : items.filter((i) => i.kind === kindFilter)),
+    [items, kindFilter],
+  );
 
   const reload = useCallback(async () => {
     setLoading(true);
@@ -215,7 +224,7 @@ export function TemplatesManager() {
   const openCreate = () => {
     setEditing(null);
     form.setFieldsValue({
-      kind: "VIDEO",
+      kind: kindFilter === "ALL" ? "VIDEO" : kindFilter,
       name: "",
       description: "",
       keep_original: false,
@@ -243,7 +252,8 @@ export function TemplatesManager() {
       description: item.description ?? "",
       keep_original: item.keep_original,
       encrypt: item.encrypt,
-      codec: p?.codec ?? "libx264",
+      // 音频模板的编码器固定 aac（表单里不出现），回填视频默认值占位
+      codec: p && p.codec !== "aac" ? p.codec : "libx264",
       bitrate_mode: p?.crf != null ? "crf" : "bitrate",
       bitrate_kbps: p?.bitrate_kbps,
       crf: p?.crf,
@@ -447,7 +457,16 @@ export function TemplatesManager() {
 
   return (
     <ProCard bordered={false}>
-      <Space style={{ marginBottom: 16 }}>
+      <Space style={{ marginBottom: 16 }} wrap>
+        <Segmented
+          value={kindFilter}
+          options={[
+            { label: "全部", value: "ALL" },
+            { label: "视频", value: "VIDEO" },
+            { label: "音频", value: "AUDIO" },
+          ]}
+          onChange={(v) => setKindFilter(v as KindFilter)}
+        />
         <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
           新建模板
         </Button>
@@ -459,12 +478,20 @@ export function TemplatesManager() {
         <Table<TemplateItem>
           rowKey="id"
           columns={columns}
-          dataSource={items}
+          dataSource={filteredItems}
           loading={loading}
           pagination={{ pageSize: 20, showTotal: (t) => `共 ${t} 个模板` }}
           size="middle"
           scroll={{ x: 1440, y: bodyHeight }}
-          locale={{ emptyText: <Empty description="暂无模板，点击「新建模板」创建" /> }}
+          locale={{
+            emptyText: (
+              <Empty
+                description={
+                  kindFilter === "ALL" ? "暂无模板，点击「新建模板」创建" : "暂无该类型模板"
+                }
+              />
+            ),
+          }}
         />
       </div>
 

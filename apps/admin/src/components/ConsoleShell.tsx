@@ -47,11 +47,11 @@ const MODULES = [
 ];
 
 // 媒资管理二级菜单（2026-10-01 用户定，spec.md §9.1）：与系统设置同构，父项仅展开不导航
+// 2026-11-29：视频 / 音频上传合并为一个「上传」页，媒资类型由扩展名自动识别
 const MEDIA_CHILDREN = [
   { key: "/media", label: "视频管理" },
-  { key: "/media/upload", label: "视频上传" },
   { key: "/audio", label: "音频管理" },
-  { key: "/audio/upload", label: "音频上传" },
+  { key: "/upload", label: "上传" },
 ];
 
 // 系统设置二级菜单：设置项按域拆子页（/settings 本身只做重定向到首个子页）
@@ -78,9 +78,8 @@ const ALL_ENTRIES = [...MODULES, ...MEDIA_CHILDREN, ...SETTINGS_CHILDREN];
 const ROUTE_PAGES = new Set([
   "/",
   "/media",
-  "/media/upload",
   "/audio",
-  "/audio/upload",
+  "/upload",
   "/categories",
   "/templates",
   "/watermarks",
@@ -132,7 +131,7 @@ function BrandLogo() {
 }
 
 /**
- * 「视频上传」菜单项角标（spec.md §9.1，2026-10-01 用户定，替代原右上角全局入口）：
+ * 「上传」菜单项角标（spec.md §9.1，2026-10-01 用户定，替代原右上角全局入口）：
  * 存在进行中上传任务（UPLOADING / QUEUED）时显示数量，无任务不渲染（不显示 0）。
  */
 function UploadMenuBadge() {
@@ -219,7 +218,7 @@ export function ConsoleShell({
   const current = placeholder ?? pathname;
   const active = ALL_ENTRIES.find((m) => m.key === current) ?? MODULES[0];
   // 精确选中当前叶子菜单：ProLayout 默认按前缀模糊匹配（getMatchMenu 未传 exact），
-  // /media/upload 会同时命中 /media 与 /media/upload 两个叶子 → 双高亮；
+  // /settings/playback 会同时命中 /settings 与 /settings/playback 两个叶子 → 双高亮；
   // 传受控 selectedKeys（BaseMenu useMergedState 的 value）只选中当前项，openKeys 仍自动推导、子菜单照常展开
   const selectedKeys = Array.from(
     new Set(ALL_ENTRIES.filter((m) => m.key === current).map((m) => m.key)),
@@ -322,8 +321,8 @@ export function ConsoleShell({
           style={{ display: "flex", alignItems: "center" }}
         >
           <span style={{ flex: 1, minWidth: 0 }}>{dom}</span>
-          {/* 上传任务角标（spec.md §9.1，2026-10-01 用户定）：挂在「视频上传」菜单项上 */}
-          {item.path === "/media/upload" ? <UploadMenuBadge /> : null}
+          {/* 上传任务角标（spec.md §9.1，2026-10-01 用户定）：挂在「上传」菜单项上 */}
+          {item.path === "/upload" ? <UploadMenuBadge /> : null}
           {/* 进行中转码任务角标（2026-10-01 用户定）：挂在「转码任务」菜单项上 */}
           {item.path === "/jobs" ? <JobsMenuBadge /> : null}
         </div>

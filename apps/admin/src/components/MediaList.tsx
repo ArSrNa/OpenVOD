@@ -1,7 +1,7 @@
 "use client";
 
 // 媒资管理页（/media，intent.md 媒资管理操作）：
-// 上传原视频 → 跳转独立上传页 /media/upload（2026-10-01 起，spec.md §9，本页不再内联上传）；
+// 上传 → 跳转独立上传页 /upload（2026-11-29 起视频 / 音频合并，spec.md §9，本页不再内联上传）；
 // 预览（弹窗播放 original）/ 详情 / 重命名 / 删除 / 设置封面（双模式：手动上传 / 视频截帧，spec.md §2.3） / 生成元数据（ffprobe）；
 // 「更多 → 转码」已实现（M2：选转码模板入队 transcode_jobs，Worker 认领执行，进度见「转码任务」页）；
 // 转码产物：按模板的产物列表（抽屉）→ **解密播放**（走分发端签名链路，管理端不出密钥，spec.md §6）、
@@ -87,6 +87,7 @@ import {
 } from "@/lib/media-product-settings";
 import { PRODUCT_LEGACY_ID } from "@/lib/media-products";
 import { uploadViaXhr, UploadUnauthorizedError } from "@/lib/xhr-upload";
+import { AudioLyricsPanel } from "./AudioLyricsPanel";
 import { CoverFrameCapture } from "./CoverFrameCapture";
 import { HlsPreviewPlayer } from "./HlsPreviewPlayer";
 import { SubtitleManager } from "./SubtitleManager";
@@ -167,6 +168,8 @@ interface MediaDetail {
   id: string;
   title: string | null;
   status: string | null;
+  /** 媒资类型（ADR-0023）：音频试听弹窗据此加上歌词区 */
+  mediaType: "VIDEO" | "AUDIO";
   ext: string | null;
   size: number | null;
   lastModified: string | null;
@@ -421,6 +424,8 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
   const [error, setError] = useState<string | null>(null);
 
   const [preview, setPreview] = useState<MediaListItem | null>(null);
+  /** 行内预览弹窗的音频元素（音频歌词区与播放器共用） */
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const [detail, setDetail] = useState<MediaDetail | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -804,13 +809,19 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
   // ---- 转码产物列表（按模板）：抽屉展示 + 解密播放 + 按模板删除（spec.md §1.3/§5.5/§6） ----
   // 播放纪律：管理端只向分发端换一个签名主清单 URL（预览账号），清单 / 密钥 / 分片直达浏览器；
   // 明文 CEK 只由分发端 key 接口下发（P0，spec.md §4.3），管理端不接触密钥材料。
-  const [productsTarget, setProductsTarget] = useState<{ id: string; title: string | null } | null>(null);
+  const [productsTarget, setProductsTarget] = useState<{
+    id: string;
+    title: string | null;
+    mediaType?: "VIDEO" | "AUDIO";
+  } | null>(null);
   const [productsDetail, setProductsDetail] = useState<MediaDetail | null>(null);
   const [productsLoading, setProductsLoading] = useState(false);
   const [productSettingsSaving, setProductSettingsSaving] = useState(false);
   const [playLoadingKey, setPlayLoadingKey] = useState<string | null>(null);
   const [playing, setPlaying] = useState<{
+    id: string;
     title: string;
+    mediaType: "VIDEO" | "AUDIO";
     manifestUrl: string;
     encrypted: boolean;
     templateId: string;
@@ -818,6 +829,8 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
     corsOk: boolean | null;
   } | null>(null);
   const [playError, setPlayError] = useState<string | null>(null);
+  /** 试听弹窗的媒体元素（音频歌词区与 HLS 播放器共用） */
+  const playMediaRef = useRef<HTMLVideoElement | null>(null);
 
   const loadProducts = useCallback(
     async (id: string) => {
@@ -835,7 +848,7 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
     [fetchJson, message],
   );
 
-  const openProducts = (record: { id: string; title: string | null }) => {
+  const openProducts = (record: { id: string; title: string | null; mediaType?: "VIDEO" | "AUDIO" }) => {
     setProductsTarget(record);
     setProductsDetail(null);
     void loadProducts(record.id);
@@ -974,7 +987,10 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
       };
       setPlayError(null);
       setPlaying({
+        id: target.id,
         title: `${productLabel(p)} · ${target.title ?? target.id}`,
+        // 详情接口与列表行都带类型；详情还没回来时用列表行兜底，保证音频歌词区一定出现
+        mediaType: productsDetail?.mediaType ?? target.mediaType ?? "VIDEO",
         manifestUrl: res.manifest_url,
         encrypted: res.encrypted,
         templateId: res.template_id,
@@ -1478,13 +1494,9 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
       extra={
         <Space>
           {filtersActive && <Button onClick={resetFilters}>清空筛选</Button>}
-          {/* 上传视频（2026-10-01 起）：跳转独立上传页 /media/upload（spec.md §9.1），本页不再内联上传 */}
-          <Button
-            type="primary"
-            icon={<CloudUploadOutlined />}
-            onClick={() => router.push(mediaType === "AUDIO" ? "/audio/upload" : "/media/upload")}
-          >
-            {mediaType === "AUDIO" ? "上传音频" : "上传视频"}
+          {/* 上传（2026-11-29 起视频 / 音频统一到 /upload，spec.md §9.1），本页不再内联上传 */}
+          <Button type="primary" icon={<CloudUploadOutlined />} onClick={() => router.push("/upload")}>
+            上传
           </Button>
           <Button icon={<ReloadOutlined />} onClick={() => void load()} loading={loading}>
             刷新
@@ -1525,7 +1537,7 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
                 </Button>
               </Space>
             ) : (
-              "存储中暂无媒资（original/ 分区为空，点击右上角「上传视频」开始）"
+              "存储中暂无媒资（original/ 分区为空，点击右上角「上传」开始）"
             ),
           }}
         />
@@ -1542,12 +1554,17 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
           destroyOnHidden
         >
           {preview.mediaType === "AUDIO" ? (
-            <audio
-              controls
-              autoPlay
-              style={{ width: "100%" }}
-              src={`/api/admin/media/${preview.id}/original`}
-            />
+            <>
+              <audio
+                ref={previewAudioRef}
+                controls
+                autoPlay
+                style={{ width: "100%" }}
+                src={`/api/admin/media/${preview.id}/original`}
+              />
+              {/* 音频预览：TTML 歌词轨下拉 + am-lyrics 逐字；没有歌词轨时显示 No source */}
+              <AudioLyricsPanel mediaId={preview.id} mediaRef={previewAudioRef} />
+            </>
           ) : (
             <VideoPreviewPlayer src={`/api/admin/media/${preview.id}/original`} />
           )}
@@ -1635,7 +1652,7 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
                     icon={<PlayCircleOutlined />}
                     onClick={() => {
                       setDetailOpen(false);
-                      openProducts({ id: detail.id, title: detail.title });
+                      openProducts({ id: detail.id, title: detail.title, mediaType: detail.mediaType });
                     }}
                   >
                     产物列表（播放 / 删除）
@@ -1643,7 +1660,7 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
                 </Space>
               ) : (
                 <Typography.Text type="secondary">
-                  尚无转码产物（「更多 → 转码」发起，产物按模板落在 proceed/{detail.id}/{"{模板id}"}/）
+                  暂无转码产物
                 </Typography.Text>
               )}
             </Descriptions.Item>
@@ -1920,22 +1937,22 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
               // 音频没有画面可截帧（ADR-0023）：音频页只提供手动上传封面
               ...(mediaType === "VIDEO"
                 ? [
-                    {
-                      key: "capture",
-                      label: "视频截帧",
-                      children: (
-                        <CoverFrameCapture
-                          src={`/api/admin/media/${coverTarget.id}/original`}
-                          uploading={coverUploading}
-                          onCapture={(blob) =>
-                            void handleCoverUpload(
-                              new File([blob], "poster.jpg", { type: "image/jpeg" }),
-                            )
-                          }
-                        />
-                      ),
-                    },
-                  ]
+                  {
+                    key: "capture",
+                    label: "视频截帧",
+                    children: (
+                      <CoverFrameCapture
+                        src={`/api/admin/media/${coverTarget.id}/original`}
+                        uploading={coverUploading}
+                        onCapture={(blob) =>
+                          void handleCoverUpload(
+                            new File([blob], "poster.jpg", { type: "image/jpeg" }),
+                          )
+                        }
+                      />
+                    ),
+                  },
+                ]
                 : []),
             ]}
           />
@@ -1996,6 +2013,7 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
       <SubtitleManager
         mediaId={subtitleTarget?.id ?? null}
         mediaTitle={subtitleTarget?.title ?? null}
+        mediaType={subtitleTarget?.mediaType}
         onClose={() => setSubtitleTarget(null)}
       />
 
@@ -2017,7 +2035,16 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
       >
         {playing && (
           <>
-            <HlsPreviewPlayer src={playing.manifestUrl} onError={(m) => setPlayError(m)} />
+            <HlsPreviewPlayer
+              src={playing.manifestUrl}
+              mediaRef={playMediaRef}
+              audioOnly={playing.mediaType === "AUDIO"}
+              onError={(m) => setPlayError(m)}
+            />
+            {/* 音频产物：试听时直接看 TTML 歌词；没有歌词轨时显示 No source（ADR-0024） */}
+            {playing.mediaType === "AUDIO" ? (
+              <AudioLyricsPanel mediaId={playing.id} mediaRef={playMediaRef} />
+            ) : null}
             <Space size={6} style={{ marginTop: 8 }} wrap>
               <Tag color={playing.encrypted ? "red" : "default"}>
                 {playing.encrypted ? "AES-128 加密（浏览器本地解密）" : "未加密"}

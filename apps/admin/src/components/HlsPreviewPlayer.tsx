@@ -9,7 +9,7 @@
 import "@videojs/react/video/skin.css";
 import { HlsJsVideo } from "@videojs/react/media/hlsjs-video";
 import { VideoPlayer, VideoSkin } from "@videojs/react/video";
-import { useCallback, useEffect, useRef, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, type CSSProperties, type RefObject } from "react";
 
 /** 皮肤尺寸与圆角：皮肤不带尺寸必须外部指定（与 preview 播放器同约定） */
 const SKIN_STYLE = {
@@ -28,9 +28,13 @@ interface HlsPreviewPlayerProps {
   src: string;
   /** 致命错误 / 卡顿诊断回调（在弹窗内展示） */
   onError?: (message: string) => void;
+  /** 暴露媒体元素（音频试听弹窗用它同步歌词时钟） */
+  mediaRef?: RefObject<HTMLVideoElement | null>;
+  /** 音频产物（ADR-0023）：没有画面，压缩成一条控制栏，把空间留给歌词 */
+  audioOnly?: boolean;
 }
 
-export function HlsPreviewPlayer({ src, onError }: HlsPreviewPlayerProps) {
+export function HlsPreviewPlayer({ src, onError, mediaRef, audioOnly = false }: HlsPreviewPlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   // 回调放 ref，避免父组件每次渲染都重挂定时器
   const onErrorRef = useRef(onError);
@@ -59,9 +63,12 @@ export function HlsPreviewPlayer({ src, onError }: HlsPreviewPlayerProps) {
 
   return (
     <VideoPlayer>
-      <VideoSkin style={SKIN_STYLE}>
+      <VideoSkin style={audioOnly ? { ...SKIN_STYLE, aspectRatio: "auto", height: 96, maxHeight: 96 } : SKIN_STYLE}>
         <HlsJsVideo
-          ref={videoRef}
+          ref={(node: HTMLVideoElement | null) => {
+            videoRef.current = node;
+            if (mediaRef) mediaRef.current = node;
+          }}
           src={src}
           autoPlay
           playsInline

@@ -11,7 +11,9 @@ export async function GET(req: NextRequest, ctx: Ctx): Promise<NextResponse> {
   try {
     const { id, trackId } = await ctx.params;
     const { body } = await readLyricsContent(id, trackId);
-    return new NextResponse(body, { headers: { "Content-Type": "application/ttml+xml; charset=utf-8", "Cache-Control": "no-store" } });
+    // 复制到新的 ArrayBuffer：BodyInit 不接受 ArrayBufferLike 视图
+    const bytes = new Uint8Array(body);
+    return new NextResponse(bytes, { headers: { "Content-Type": "application/ttml+xml; charset=utf-8", "Cache-Control": "no-store" } });
   } catch (e) {
     return lyricsErrorResponse(e);
   }

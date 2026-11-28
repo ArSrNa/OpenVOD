@@ -1,10 +1,6 @@
-import type { Metadata } from "next";
-import { MediaUpload } from "@/components/MediaUpload";
+// 旧入口保留跳转：上传页已统一到 /upload（视频 / 音频共用，类型按扩展名自动识别）
+import { redirect } from "next/navigation";
 
-export const metadata: Metadata = {
-  title: "音频上传 - OpenVOD 管理端",
-};
-
-export default function AudioUploadPage() {
-  return <MediaUpload mediaType="AUDIO" />;
+export default function AudioUploadLegacyPage() {
+  redirect("/upload");
 }

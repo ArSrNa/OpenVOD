@@ -16,6 +16,7 @@ function makeTemplate(over: Partial<{ name: string; keep_original: boolean; encr
     id: T,
     name: over.name ?? "原画加密",
     description: null,
+    kind: "VIDEO",
     keep_original: over.keep_original ?? false,
     encrypt: over.encrypt ?? true,
     format: "HLS",

@@ -47,7 +47,7 @@
 
 - `users.distribution_policy` 增加 `lyrics: boolean`（默认 `true`，NULL / 缺失按 `true`），与 `subtitles` 并列的两态开关；关闭时 `.ttml` 端点 403、`play` 不给 URL。
 - player-sdk 只提供 `fetchLyricsText(track)` 拉取文本，**不解析、不渲染** TTML（沿用 SDK「不做字幕解析」的边界）。
-- AMLL 接入放在 `apps/player`：拿到 TTML 文本后用 AMLL 歌词工具包解析，把播放器当前时间喂给逐字歌词组件；SDK 不依赖 AMLL。
+- 逐字渲染放在 `apps/player`（最终选用 am-lyrics，见修订记录）：拿到 TTML 文本后交给歌词组件，把播放器当前时间喂进去；SDK 不依赖任何渲染库。
 
 ## 理由
 
@@ -73,3 +73,4 @@
 ## 修订记录
 
 - **2026-11-29（歌词渲染暂缓接入 AMLL，先交付后端 + SDK）**：AMLL 的 npm 包为 **AGPL-3.0-only**，与本仓库 Apache-2.0 不兼容；直接编进 `apps/player` 会要求播放端整体按 AGPL 分发。用户决定本轮不引入该依赖：TTML 的上传 / 存储 / 分发 / 权限 / SDK `fetchLyricsText` 全部落地，`apps/player` 的歌词渲染层保持空位。后续若要接入，需先确认播放端的许可证策略（或改为自研轻量逐字高亮组件，仅依赖 SDK 下发的 TTML 原文）。
+- **2026-11-29（渲染方案定为 am-lyrics，播放器已接入）**：经对比验证，改用 `@uimaxbai/am-lyrics`（**MPL-2.0**，文件级 copyleft，作为独立 npm 依赖引入不改变宿主许可证），不引入 AGPL 的 AMLL。接入点 `apps/player/src/components/LyricsStage.tsx`：`play.lyrics[]` → `handle.fetchLyricsText` 拉原文 → 每帧把媒体时钟（毫秒）写进组件；多轨按 `id` 切换、默认取 `is_default`；策略关闭（`url` 为空）时不渲染歌词区。两个已知兼容问题在播放端收口：① AMLL 风格行内 `ttm:role="x-translation"` 渲染器不识别，先转成 Apple metadata 翻译（`translation` / `text` 双写 `for`），带单测；② 组件自带的页脚与下载区（含第三方歌词源列表）在 Shadow DOM 内注入样式隐藏，同时 `noAutoAlternates` 关闭自动换源。对比用 MVP（`apps/lyrics-lab`）已删除。管理端音频预览复用同一渲染器：TTML 歌词轨原样逐字；普通字幕（VTT / SRT / LRC 由上传链路归一化成 WebVTT）先转**行级** TTML（只有整行 `begin/end`，不造逐字时间）再交给 am-lyrics 逐行滚动，见 `apps/admin/src/lib/lyrics-ttml.ts`。

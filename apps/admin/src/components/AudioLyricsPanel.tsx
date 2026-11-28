@@ -126,7 +126,7 @@ export function AudioLyricsPanel({
       styles={{ body: { padding: 0 } }}
     >
       {empty && !error ? (
-        <Flex align="center" justify="center" style={{ height: 120, background: "#0a0a0d" }}>
+        <Flex align="center" justify="center" style={{ height: 160, background: "#0a0a0d" }}>
           <Typography.Text style={{ color: "rgba(255,255,255,0.45)", fontSize: 13 }}>
             No source（该媒资还没有 TTML 歌词）
           </Typography.Text>
@@ -136,7 +136,7 @@ export function AudioLyricsPanel({
           mediaRef={mediaRef}
           ttml={ttml}
           error={error}
-          height={280}
+          height={340}
           emptyText={loaded && !selected ? "No source" : undefined}
         />
       )}

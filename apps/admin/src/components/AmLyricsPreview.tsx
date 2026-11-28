@@ -16,7 +16,7 @@ interface AmLyricsPreviewProps {
   height?: number;
 }
 
-export function AmLyricsPreview({ src, ttml, error, height = 380 }: AmLyricsPreviewProps) {
+export function AmLyricsPreview({ src, ttml, error, height = 440 }: AmLyricsPreviewProps) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   return (

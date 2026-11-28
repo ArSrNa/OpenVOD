@@ -17,7 +17,7 @@ describe("根相对资源地址解析", () => {
     const handle = sdk.attachPlayback({
       media_id: "m1",
       manifest_url: "/api/delivery/v1/media/m1/manifest/master.m3u8?t=m",
-      subtitles: [{ id: "t1", lang: "zh", label: "中文", is_default: true, url: RELATIVE_VTT }],
+      subtitles: [{ id: "t1", lang: "zh", label: "中文", is_default: true, source_format: "VTT", url: RELATIVE_VTT }],
     });
 
     const text = await handle.fetchSubtitleText(handle.subtitles[0]);
@@ -34,7 +34,7 @@ describe("根相对资源地址解析", () => {
     const handle = sdk.attachPlayback({
       media_id: "m1",
       manifest_url: "/api/delivery/v1/media/m1/manifest/master.m3u8?t=m",
-      subtitles: [{ id: "t1", lang: "zh", label: "中文", is_default: true, url: absolute }],
+      subtitles: [{ id: "t1", lang: "zh", label: "中文", is_default: true, source_format: "VTT", url: absolute }],
     });
 
     await handle.fetchSubtitleText(handle.subtitles[0]);

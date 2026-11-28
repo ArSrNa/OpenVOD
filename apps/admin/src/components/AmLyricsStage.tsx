@@ -8,7 +8,14 @@
 // 宏任务延后写入，并自己挂 line-click，不依赖包装层。
 import { Alert, Flex, Spin } from "antd";
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useRef, type ComponentType, type RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  type ComponentType,
+  type CSSProperties,
+  type RefObject,
+} from "react";
 
 interface AmLyricsElement extends HTMLElement {
   currentTime: number;
@@ -45,6 +52,11 @@ function trimChrome(view: AmLyricsElement): void {
   view.dataset.openvodChromeTrimmed = "1";
 }
 
+/** 歌词顶部留白（组件默认 12%）：让当前行更靠下，视觉上不贴顶 */
+const TOP_PADDING_STYLE: CSSProperties & { "--lyrics-scroll-padding-top": string } = {
+  "--lyrics-scroll-padding-top": "25%",
+};
+
 interface AmLyricsStageProps {
   /** 正在播放的媒体元素（video / audio 均可） */
   mediaRef: RefObject<HTMLMediaElement | null>;
@@ -56,7 +68,7 @@ interface AmLyricsStageProps {
   emptyText?: string;
 }
 
-export function AmLyricsStage({ mediaRef, ttml, error, height = 380, emptyText }: AmLyricsStageProps) {
+export function AmLyricsStage({ mediaRef, ttml, error, height = 440, emptyText }: AmLyricsStageProps) {
   const lyricsRef = useRef<AmLyricsElement | null>(null);
 
   // 点击歌词跳转（组件把行首时间以毫秒抛在 event.detail.timestamp）
@@ -121,8 +133,12 @@ export function AmLyricsStage({ mediaRef, ttml, error, height = 380, emptyText }
 
   return (
     <div style={{ position: "relative", height, background: "#0a0a0d", overflow: "hidden" }}>
+      {/* 变量必须写在元素自身的 inline style 上：组件的 :host 规则里也声明了同名变量，继承会被它覆盖 */}
       {ttml ? (
-        <AmLyrics ref={attach} style={{ display: "block", height: "100%" }} />
+        <AmLyrics
+          ref={attach}
+          style={{ display: "block", height: "100%", ...TOP_PADDING_STYLE }}
+        />
       ) : (
         <Flex align="center" justify="center" style={{ height: "100%", padding: 16 }}>
           {error ? (

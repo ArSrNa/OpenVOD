@@ -233,7 +233,7 @@ export function PlayView({ mediaId }: { mediaId: string }) {
         tracks={view.lyrics}
         mediaRef={videoRef}
         fetchText={fetchLyricsText}
-        height={detail.media_type === "AUDIO" ? 420 : 360}
+        height={detail.media_type === "AUDIO" ? 540 : 460}
       />
 
       {diagnostic ? (

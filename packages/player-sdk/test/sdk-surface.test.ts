@@ -21,6 +21,7 @@ const TRACK = {
   lang: "zh-CN",
   label: "中文",
   is_default: true,
+  source_format: "VTT" as const,
   url: `${BASE}/v1/media/${MEDIA}/subtitles/ctrack00000000000000001.vtt?t=stub`,
 };
 

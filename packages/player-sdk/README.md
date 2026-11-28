@@ -96,6 +96,21 @@ const handle = await sdk.play("55395830");
 video.src = handle.manifest_url;
 ```
 
+### 音频媒资
+
+音频和视频走同一条 `play()`，区别只在清单是 audio-only HLS，是否渲染画面由你自己决定：
+
+```ts
+const detail = await sdk.getMedia("55395830");
+
+if (detail.media_type === "AUDIO") {
+  // 不渲染 video 画面，只保留控制条；封面用 detail.poster_url
+}
+
+// 音频元数据在 probe 里（视频字段为 null）
+const { audio_codec, sample_rate, channels } = detail.probe ?? {};
+```
+
 ### 切换清晰度
 
 ```ts
@@ -113,6 +128,24 @@ video.src = handle.manifest_url;
 const tracks = handle.subtitles;               // 可用的字幕轨道
 const vtt = await handle.fetchSubtitleText(tracks[0]); // 拿到字幕文本
 ```
+
+### 歌词（TTML）
+
+音频媒资（视频也可以）可以挂 TTML 逐字歌词，多轨按 `id` 区分：
+
+```ts
+const track = handle.lyrics.find((t) => t.is_default) ?? handle.lyrics[0];
+
+if (track?.url) {
+  const ttml = await handle.fetchLyricsText(track); // TTML 原文，SDK 只负责传输
+  // 交给 am-lyrics 之类的渲染器，把播放器 currentTime 喂进去
+}
+```
+
+两点和字幕不同：
+
+- `track.url === ""` 表示该账号没有歌词权限。SDK **不会过滤**这类轨道（字幕会过滤掉），你可以据此显示「无歌词 / No source」而不是整块隐藏
+- SDK 不解析 TTML，也不做翻译 / 逐字动画；token 过期导致 403 时同样会自动重签重试一次，换轨需要自己重新拉取
 
 ## 播放中你需要处理的两件事
 

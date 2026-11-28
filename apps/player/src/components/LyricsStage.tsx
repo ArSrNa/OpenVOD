@@ -7,7 +7,15 @@
 // 挂载后隐藏（Shadow DOM 内部，外部 CSS 够不到，只能注入一条 style）。
 import { Alert, Card, Flex, Select, Spin, Typography } from "antd";
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useRef, useState, type ComponentType, type RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentType,
+  type CSSProperties,
+  type RefObject,
+} from "react";
 
 import { DeliveryError, type PlaybackLyric } from "openvod-jssdk";
 import { adaptTtmlTranslations } from "@/lib/ttml";
@@ -65,7 +73,12 @@ function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function LyricsStage({ tracks, mediaRef, fetchText, height = 360 }: LyricsStageProps) {
+/** 歌词顶部留白（组件默认 12%）：让当前行更靠下，不贴顶 */
+const TOP_PADDING_STYLE: CSSProperties & { "--lyrics-scroll-padding-top": string } = {
+  "--lyrics-scroll-padding-top": "25%",
+};
+
+export function LyricsStage({ tracks, mediaRef, fetchText, height = 440 }: LyricsStageProps) {
   // 策略关闭时后端仍下发轨道元信息（url 为空），这些不该出现在播放页
   const playable = tracks.filter((t) => t.url.length > 0);
   const [trackId, setTrackId] = useState("");
@@ -211,7 +224,11 @@ export function LyricsStage({ tracks, mediaRef, fetchText, height = 360 }: Lyric
     >
       <div style={{ position: "relative", height, background: "#0a0a0d", overflow: "hidden" }}>
         {ttml ? (
-          <AmLyrics ref={attach} style={{ display: "block", height: "100%" }} />
+          // 变量写在元素 inline style：组件的 :host 规则也声明了同名变量，继承值会被覆盖
+          <AmLyrics
+            ref={attach}
+            style={{ display: "block", height: "100%", ...TOP_PADDING_STYLE }}
+          />
         ) : (
           <Flex align="center" justify="center" style={{ height: "100%", padding: 16 }}>
             {error ? (

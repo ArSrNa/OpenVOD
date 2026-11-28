@@ -132,6 +132,11 @@ export interface PlayerSdk {
   /** 接管已有签名 URL：零请求（§5.4）；无 credential 时 refresh / switchTemplate 抛 sdk_no_credential */
   attachPlayback(descriptor: AttachedPlayback): PlaybackHandle;
 
+  /** 拉取字幕 VTT 文本（自动定位所属句柄以支持 403 重签重试，§6.1） */
+  fetchSubtitleText(track: PlaybackSubtitle, options?: { signal?: AbortSignal }): Promise<string>;
+  /** 拉取 TTML 歌词原文（SDK 不解析，交给宿主 / am-lyrics，§6.2） */
+  fetchLyricsText(track: PlaybackLyric, options?: { signal?: AbortSignal }): Promise<string>;
+
   /** 事件订阅；返回取消函数 */
   on(type: PlayerSdkEvent["type"], listener: (event: PlayerSdkEvent) => void): () => void;
   on(listener: (event: PlayerSdkEvent) => void): () => void;
@@ -156,6 +161,8 @@ export interface PlaybackHandle {
   readonly expires_at: string;      // ISO 8601（会话到期时间）
   readonly template_id: string;     // "" = 旧布局
   readonly subtitles: PlaybackSubtitle[];
+  /** TTML 歌词轨（ADR-0024；§6.2），与 subtitles 同构 */
+  readonly lyrics: PlaybackLyric[];
   readonly templates: PlaybackTemplate[];
   /** SDK 字段 */
   readonly disposed: boolean;
@@ -164,6 +171,10 @@ export interface PlaybackHandle {
   switchTemplate(templateId: string, options?: { signal?: AbortSignal }): Promise<PlaybackHandle>;
   /** 重新签发（复用会话）：force=true 跳过本地缓存强制请求 */
   refresh(options?: { force?: boolean; signal?: AbortSignal }): Promise<PlaybackHandle>;
+  /** 拉取本句柄字幕的 VTT 文本（403 bad_token 自动重签重试一次，§4.4 / §6.1） */
+  fetchSubtitleText(track: PlaybackSubtitle, options?: { signal?: AbortSignal }): Promise<string>;
+  /** 拉取本句柄歌词的 TTML 原文（403 bad_token 自动重签重试一次，§6.2） */
+  fetchLyricsText(track: PlaybackLyric, options?: { signal?: AbortSignal }): Promise<string>;
   /** 停自动续签 + 本地失效（服务端无释放端点，会话按 TTL 自然过期，§4.6） */
   dispose(): void;
 }
@@ -175,6 +186,7 @@ export interface AttachedPlayback {
   sid?: string;
   template_id?: string;
   subtitles?: PlaybackSubtitle[];
+  lyrics?: PlaybackLyric[];
   templates?: PlaybackTemplate[];
 }
 ```
@@ -308,20 +320,43 @@ export interface PlayerSdkStorage {
 
 ---
 
-## 6. 字幕
+## 6. 字幕与 TTML 歌词
 
-- 轨道数据随 `handle.subtitles` 下发：`{ id, lang, label, is_default, url }`（同一枚 `typ=v` token 覆盖全部轨道；`url` 已带签名，spec.md §7.5）；
+### 6.1 字幕（WebVTT）
+
+- 轨道数据随 `handle.subtitles` 下发：`{ id, lang, label, is_default, source_format, url }`（同一枚 `typ=v` token 覆盖全部轨道；`url` 已带签名，spec.md §7.5）；`source_format` 是上传来源（`VTT | SRT | LRC`），播放内容恒为 WebVTT；
 - **`url === ""` 表示该账号无字幕权限**（分发策略 `subtitles=false`，ADR-0022）：SDK 在句柄里过滤掉这类轨道，宿主看到的就是「没有字幕」，不需要判空；
-- `fetchSubtitleText(track: PlaybackSubtitle, options?: { signal? })`：GET `track.url` → `text/vtt` 文本（响应 `no-store`，**SDK 不缓存**）；供宿主自行挂载或做文本处理；
+- `fetchSubtitleText(track: PlaybackSubtitle, options?: { signal? })`：GET `track.url` → `text/vtt` 文本（响应 `no-store`，**SDK 不缓存**）；供宿主自行挂载或做文本处理；403 `bad_token` 会复用会话重签并重试一次；
 - 挂载方式由宿主 / 播放器决定（`<track>` / hls.js `addTextTrack` / ExoPlayer `MediaItem.SubtitleConfiguration`）；**换源 / 重签后 URL 变化，宿主必须以新 handle 重建轨道**（原生 `<track>` 改 `src` 不自动重载——apps/player 已有此经验）；
 - SDK 不做：字幕解析 / 重排 / 翻译 / 样式。
+
+### 6.2 TTML 歌词（音频特色，ADR-0024）
+
+- 轨道数据随 `handle.lyrics` 下发（`typ=l` 共享 token，与字幕同构）：
+
+  ```ts
+  interface PlaybackLyric {
+    id: string;          // 独立轨道 ID：多轨按 id 区分，不按语言
+    label: string;
+    is_default: boolean;
+    url: string;         // 签名地址；"" = 该账号无歌词权限
+  }
+  ```
+
+- **与字幕的差异**：`url === ""` 的歌词轨**不会被过滤**，保留给宿主显示「无歌词 / No source」；分发策略 `lyrics=false` 时 play 仍下发轨道元信息，但直接请求 `.ttml` 会得到 403 `lyrics_not_allowed`；
+- `fetchLyricsText(track, { signal })`：GET `track.url` → `application/ttml+xml` 原文（`no-store`，SDK 不缓存）；403 `bad_token` 自动重签重试一次；`sdk.fetchLyricsText(track)` 是同一能力的便利入口（自动定位所属句柄）；
+- 宿主职责：解析、渲染、与播放进度对齐（apps/player 交给 am-lyrics，每帧把媒体 `currentTime` 写成组件的毫秒时钟）；**换轨必须重新拉取**；token 重签只换 URL、原文不变，不必重拉；
+- TTML profile 差异：Apple 与 AMLL 的行内 `ttm:role="x-translation"` 译文支持不一致，宿主需要做一次翻译适配（apps/player、apps/admin 的 `adaptTtmlTranslations`）；
+- SDK 不做：TTML 解析 / 归一化 / 翻译 / 逐字动画 / 歌词权限判断（权限在分发端）。
 
 ---
 
 ## 7. 媒资与自定义元数据
 
 - `listMedia({ limit })`：**透传** `limit`（服务端缺省 50、1..200、非法静默回退，api.md §2.1）；SDK 不复制该校验（N3）；`next_cursor` 原样返回（v1 恒 `null`）并文档注明；
-- `getMedia(mediaId)`：`probe` / `subtitles`（元信息，无 URL）/ `playable` / `custom` 原样返回；
+- `getMedia(mediaId)`：`probe` / `subtitles`（元信息，无 URL）/ `lyrics`（元信息，无 URL）/ `playable` / `custom` 原样返回；
+- `media_type`：`"VIDEO" | "AUDIO"`（ADR-0023），列表与详情都带。音频与视频走同一条 `play()`，`manifest_url` 是 audio-only HLS；是否渲染画面由宿主按 `media_type` 决定（apps/player 对音频只保留控制条）；
+- `probe` 音频字段：`audio_codec` / `audio_profile` / `sample_rate` / `channels` / `channel_layout`（视频字段可空，反之亦然）——供音频专区、元数据展示使用；
 - `parseCustomMetadata(custom)`：`custom` 公开白名单（spec.md §8.4）的防御性解析，**收敛 apps/player `parseCustom` 语义**：
   - `category` 需 `id` 与 `path` 均为非空字符串，否则丢弃；`description` trim 后非空才保留；`tags` 丢弃空项、按首现去重；
   - 输入为 `null` / 非对象 / 脏结构 → 返回 `{}`，**解析失败不阻断播放**（容错口径同 §8.4）；
@@ -388,6 +423,7 @@ export type PlayerSdkEvent =
 ## 10. 与服务端契约的对齐
 
 - 类型对齐：SDK 公共 DTO 均 type-only 引用 `packages/contracts`（唯一真相源）；`task contracts` 重生成后 SDK 类型自动跟随，`bun test` 覆盖；
+- 编译期门禁（`test/contract-parity.ts`，`typecheck` 执行）逐项双向断言：`MediaListItem` / `MediaDetail`（含 `media_type`、音频 probe 字段、`lyrics`）、`PlaybackSubtitleDTO`（含 `source_format`）、`PlaybackLyricsDTO`、`PlaybackTemplateDTO`、`PageResponse`、`PlaybackRequest`、错误码全表；
 - 兼容承诺（v1）：
   - 服务端**新增响应字段 / 新增端点** → SDK 忽略未知字段，不破坏；
   - 服务端**删除或改语义** → 属契约变更，需 SDK 同版本跟进（分发形态见 §13 Q2）；
@@ -409,7 +445,7 @@ export type PlayerSdkEvent =
 ## 12. 测试与验收
 
 > **实现落点（2026-10-16）**：S1 源码在 `packages/player-sdk/src/`（含自包含公共类型 `src/types.ts`）；
-> §12.1 单测矩阵 T1~T18 落在 `packages/player-sdk/test/{auth,playback,media-errors,sdk-surface}.test.ts`（`bun test packages/player-sdk`，35 项全绿，行覆盖率 ~98.8%）；
+> §12.1 单测矩阵 T1~T23 落在 `packages/player-sdk/test/{auth,playback,media-errors,sdk-surface,lyrics}.test.ts`（`bun test packages/player-sdk`，41 项全绿）；
 > S2 消费方改造见 `apps/player/src/lib/sdk.ts`（tokenProvider）+ `components/PlayView.tsx` / `app/page.tsx`，`lib/delivery.ts` 已删除；
 > S4 交付物 README 见 `packages/player-sdk/README.md`；发布与覆盖率见 §12.5；**S3（体验环境端到端）已完成——2026-11-13 维护者按 §12.2 自行执行通过。**
 
@@ -435,7 +471,11 @@ export type PlayerSdkEvent =
 | T16 | 错误码覆盖 | `describeError` 覆盖契约 `ErrorCode` 全表（与 `@openvod/shared ERROR_CODES` 逐字一致，dev 依赖断言） |
 | T17 | 超时 / 网络失败 | `DeliveryError{code:"internal", status:0}`；GET 按 `retries` 重试 |
 | T18 | storage 注入 | 写 / 读 / 清除；切换身份清旧值；脏数据丢弃并重登 |
-| T19 | 分发策略受限 | `url=""` 轨道被过滤；`template_not_allowed` 不触发重签；列表空页不抛错 |
+| T19 | 分发策略受限 | 字幕 `url=""` 轨道被过滤；`template_not_allowed` 不触发重签；列表空页不抛错 |
+| T20 | 歌词轨下发 | `handle.lyrics` 保留 `url=""` 的轨道（与字幕过滤相反）；多轨按 `id`；`is_default` 原样 |
+| T21 | `fetchLyricsText` | GET `track.url` → TTML 原文；SDK 不解析、不缓存 |
+| T22 | 歌词 403 兜底 | `bad_token` → 复用会话 `refresh` → 新 URL 重试一次成功；play 共 2 次 |
+| T23 | 歌词重签仍失败 | 抛 `bad_token` 并 `emit error{operation:"lyrics"}` |
 
 ### 12.2 集成验收（体验环境，S3）
 

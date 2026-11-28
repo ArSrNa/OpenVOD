@@ -10,29 +10,35 @@
 
 ![](images/index.png)
 
-手搓点播系统，集成媒体、分类、转码、分发、字幕管理。这是一个AI开发友好的项目。
+自己搭的点播系统。视频和音频都能上传、分类、转码、加密、加字幕和歌词，再发给用户播放。
 
-还加入了特色，超级色的功能，媒体加密，按用户实现不同分发策略
+内容可以加密，也能按用户设置不同的播放范围。
 
 ## 媒体资产和标签管理
-你可以以创作者视角，管理每一份媒体资产，获取元数据、转码、分发、字幕等信息，并以用户视角，获取媒体资产的播放地址，以及用户的播放策略。
+上传后的视频和音频都在这里管理：看文件信息、转码结果、字幕和歌词，也能拿到给观众用的播放地址。分类可以分很多层，加上分类和标签后筛选更快。
 
 ![](images/media-management.png)
 
 ![](images/media-info.png)
 
-在分类管理还可以给媒体加上标签，快速筛选资产
+## 音频和歌词
+
+1.3.0版本开始，新增了音频功能，可以开始制作你的音乐站了！与视频类似，音频媒资允许统一管理，然后统一分发，也加入了HLS加密功能，让音频也有私有化HLS加密。加入了特色ttml歌词管理，可以实现Apple Music歌词的效果，你可以上传自己的ttml歌词，或者参考 https://music-2025.arsrna.cn 动画效果。
+
+我们也提供了基础歌词库：https://cnb.cool/arsrna/lyrics-db，以及API：https://api-gz.arsrna.cn/release/lyric-db?type=ttml&find=["ncmMusicId","2726658009"]，可参考使用。
+
+![](images/lyrics-preview.png)
 
 ## 转码、加密与用户管理
-提供常用的分辨率、码率、格式转码，从管理端下发任务，触发worker转码，worker可在本机部署，也可在serverless上按需触发，最好的办法当然是CNB上的强势动力。
+在管理端选好转码模板就能下发任务。视频可以调分辨率、码率和格式；音频用 AAC。Worker 可以跑在本机，也可以跑在云上。
 
-对于HLS格式，还可以使用AES-128加密，实现分片私有化加密，防止视频被盗下载后直接播放。
+HLS 内容可以用 AES-128 加密，别人下载到文件也直接播不了。
 
 ![](images/transcode.png)
 
 ## 播放端（播放演示 App）
 
-管理端站在创作者 / 管理员视角，播放端 Demo（`apps/player`）演示**用户视角**的完整播放链路：免登录打开就能浏览媒资列表并播放，加密视频在浏览器本地解密（HLS + AES-128），支持多模板**清晰度切换**（换源续播、不丢进度）与**字幕选轨**，页面上还带码率 / 编码 / 分类标签等元数据。
+播放端 Demo（`apps/player`）演示观众看到的页面：不用登录就能看媒资列表、播放视频或音频，加密内容在浏览器里解密。支持切换清晰度、选字幕和歌词，页面上也有码率、编码、分类等元数据。
 
 ![](images/player-list.png)
 
@@ -59,7 +65,7 @@ sh scripts/compose.sh up      # 与 admin / worker 一起拉起，播放端 http
 更多细节见 [docs/vod/spec.md §11](./docs/vod/spec.md)（功能规格）、[docs/vod/env-vars.md](./docs/vod/env-vars.md)（`PLAYER_*` 变量）、[docs/vod/deploy-apps.md](./docs/vod/deploy-apps.md)（镜像与 compose）。
 
 ## AI友好
-为什么AI友好，开发所需要的文档已经全部在里面，当然不需要你全部读懂，因为这些词语太晦涩难懂，AI和AI自己构造出了一套语言系统，自顾自地在那聊正嗨呢，我们不需要插手。开发需要做的，就是准备一些`词元（token）`，以及一个强大的Agent，让AI理解下列文档，把你的需求，出现的问题，告诉你的Agent即可：
+开发相关的文档都放在仓库里，不需要你全部读完。让 AI 读这些文档，把需求和遇到的问题告诉它，由它来改代码。
 
 - 决策文档：[docs/vod/README.md](./docs/vod/README.md)（intent + ADR-0001 ~ 0013 + open-questions）
 - 开发流程：[docs/vod/dev-workflow.md](./docs/vod/dev-workflow.md)（环境准备、启动、数据库、建号、排错）

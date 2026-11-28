@@ -2,18 +2,20 @@
 
 // 媒资列表页（spec.md §11.4）：GET /v1/media（JWT）；卡片网格 → 点击进入播放页
 import { ReloadOutlined } from "@ant-design/icons";
-import { Alert, Button, Card, Col, Empty, Row, Skeleton, Space, Tag, Typography } from "antd";
+import { Alert, Button, Card, Col, Empty, Row, Segmented, Skeleton, Space, Tag, Typography } from "antd";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
 import { PosterImage } from "@/components/PosterImage";
 import { DeliveryError, parseCustomMetadata, type MediaListItem } from "openvod-jssdk";
 import { formatDuration } from "@/lib/format";
+import { filterByMediaType, type MediaFilter } from "@/lib/media";
 import { getSdk } from "@/lib/sdk";
 
 export default function HomePage() {
   const [items, setItems] = useState<MediaListItem[] | null>(null);
   const [error, setError] = useState<DeliveryError | null>(null);
+  const [filter, setFilter] = useState<MediaFilter>("ALL");
 
   const load = useCallback(async () => {
     setItems(null);
@@ -30,6 +32,8 @@ export default function HomePage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const shown = filterByMediaType(items, filter);
 
   if (error) {
     return <ListError error={error} onRetry={load} />;
@@ -49,32 +53,39 @@ export default function HomePage() {
     );
   }
 
-  if (items.length === 0) {
-    return (
-      <Empty
-        description={
-          <span>
-            暂无 READY 媒资——请先在管理端上传视频并发起转码（转码完成后媒资状态变为 READY，列表即出现）
-          </span>
-        }
-        style={{ marginTop: 80 }}
-      />
-    );
+  if (shown.length === 0) {
+    const description =
+      filter === "AUDIO"
+        ? "暂无音频媒资——在管理端上传音频并发起转码后即可在此播放"
+        : filter === "VIDEO"
+          ? "暂无视频媒资——在管理端上传视频并发起转码后即可在此播放"
+          : "暂无可播放媒资——在管理端上传视频或音频并发起转码后即可在此播放";
+    return <Empty description={description} style={{ marginTop: 80 }} />;
   }
 
   return (
     <>
-      <Space style={{ marginBottom: 16 }} align="center">
+      <Space style={{ marginBottom: 16 }} align="center" wrap>
         <Typography.Title level={4} style={{ margin: 0 }}>
           媒资列表
         </Typography.Title>
-        <Typography.Text type="secondary">共 {items.length} 条（GET /v1/media，仅 READY）</Typography.Text>
+        <Segmented<MediaFilter>
+          size="small"
+          value={filter}
+          onChange={setFilter}
+          options={[
+            { label: "全部", value: "ALL" },
+            { label: "视频", value: "VIDEO" },
+            { label: "音频", value: "AUDIO" },
+          ]}
+        />
+        <Typography.Text type="secondary">共 {shown.length} 条</Typography.Text>
         <Button size="small" icon={<ReloadOutlined />} onClick={load}>
           刷新
         </Button>
       </Space>
       <Row gutter={[16, 16]}>
-        {items.map((item) => (
+        {shown.map((item) => (
           <MediaCard key={item.id} item={item} />
         ))}
       </Row>
@@ -126,6 +137,9 @@ function MediaCard({ item }: { item: MediaListItem }) {
             {item.title || item.id}
           </Typography.Text>
           <Space size={4} wrap style={{ marginTop: 6 }}>
+            <Tag color={item.media_type === "AUDIO" ? "purple" : "cyan"} style={{ marginInlineEnd: 0 }}>
+              {item.media_type === "AUDIO" ? "音频" : "视频"}
+            </Tag>
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
               {formatDuration(item.duration_ms)}
             </Typography.Text>

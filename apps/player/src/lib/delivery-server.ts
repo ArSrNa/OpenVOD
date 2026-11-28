@@ -53,9 +53,9 @@ function isBrowserUnreachable(hostname: string): boolean {
   return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
 }
 
-/** 分发端播放链路路径（清单 / 密钥 / 字幕）：无论域名是否公网都经代理，避免依赖 `DELIVERY_CORS_ORIGINS` */
+/** 分发端播放链路路径（清单 / 密钥 / 字幕 / 歌词）：无论域名是否公网都经代理，避免依赖 `DELIVERY_CORS_ORIGINS` */
 function isDeliveryPlaybackPath(pathname: string): boolean {
-  return /^\/v1\/media\/[^/]+\/(manifest\/|key$|subtitles\/)/.test(pathname);
+  return /^\/v1\/media\/[^/]+\/(manifest\/|key$|subtitles\/|lyrics\/)/.test(pathname);
 }
 
 /**
@@ -98,7 +98,18 @@ export function rewritePlaylist(text: string): string {
     .join("\n");
 }
 
-/** `POST /v1/media/{id}/play` 响应改写：`manifest_url` 与 `subtitles[].url` 转同源代理路径 */
+/** 播放响应里的轨道 URL（字幕 / 歌词）统一转同源代理路径 */
+function rewriteTrackUrls(value: unknown): unknown {
+  if (!Array.isArray(value)) return value;
+  return value.map((item) => {
+    if (!item || typeof item !== "object") return item;
+    const track = item as Record<string, unknown>;
+    if (typeof track.url !== "string") return item;
+    return { ...track, url: toProxyPath(track.url) ?? track.url };
+  });
+}
+
+/** `POST /v1/media/{id}/play` 响应改写：`manifest_url`、字幕 / 歌词轨 URL 转同源代理路径 */
 export function rewritePlayResponse<T>(body: T): T {
   if (!body || typeof body !== "object" || Array.isArray(body)) return body;
   const raw = body as Record<string, unknown>;
@@ -106,13 +117,7 @@ export function rewritePlayResponse<T>(body: T): T {
   if (typeof raw.manifest_url === "string") {
     out.manifest_url = toProxyPath(raw.manifest_url) ?? raw.manifest_url;
   }
-  if (Array.isArray(raw.subtitles)) {
-    out.subtitles = raw.subtitles.map((item) => {
-      if (!item || typeof item !== "object") return item;
-      const track = item as Record<string, unknown>;
-      if (typeof track.url !== "string") return item;
-      return { ...track, url: toProxyPath(track.url) ?? track.url };
-    });
-  }
+  if (Array.isArray(raw.subtitles)) out.subtitles = rewriteTrackUrls(raw.subtitles);
+  if (Array.isArray(raw.lyrics)) out.lyrics = rewriteTrackUrls(raw.lyrics);
   return out as T;
 }

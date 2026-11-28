@@ -1894,9 +1894,10 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
         </Space>
       </Modal>
 
-      {/* 设置封面（双模式，spec.md §2.3 / intent.md「更多」菜单）：
+      {/* 设置封面（spec.md §2.3 / intent.md「更多」菜单）：
           模式 A 手动上传（拖拽图片）；模式 B 视频截帧（浏览器侧 video → canvas → JPEG，
-          以 poster.jpg 走同一端点，服务端落键 cover/{id}/poster.{ext} 并回写 posterKey） */}
+          以 poster.jpg 走同一端点，服务端落键 cover/{id}/poster.{ext} 并回写 posterKey）。
+          音频额外有「上传后自动提取内嵌图」这条路径（ADR-0023 2026-11-29 修订），此处上传会覆盖它。 */}
       <Modal
         open={coverTarget !== null}
         title={`设置封面：${coverTarget?.title ?? coverTarget?.id ?? ""}`}
@@ -1930,11 +1931,12 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
                     </p>
                     <p className="ant-upload-hint">
                       支持 jpg / png / webp / gif / avif，将覆盖为该媒资的 poster（cover/{coverTarget.id}/）
+                      {mediaType === "AUDIO" ? "；音频上传时会自动提取内嵌封面，这里上传会覆盖它" : ""}
                     </p>
                   </Upload.Dragger>
                 ),
               },
-              // 音频没有画面可截帧（ADR-0023）：音频页只提供手动上传封面
+              // 音频没有画面可截帧（ADR-0023）：上传后已自动从内嵌图提取封面，这里只保留手动覆盖
               ...(mediaType === "VIDEO"
                 ? [
                   {

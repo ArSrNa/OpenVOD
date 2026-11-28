@@ -23,6 +23,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { LyricsStage } from "@/components/LyricsStage";
 import { PlayerStage } from "@/components/PlayerStage";
+import { PosterImage } from "@/components/PosterImage";
 import {
   DeliveryError,
   parseCustomMetadata,
@@ -33,7 +34,7 @@ import {
   type PlaybackSubtitle,
   type PlaybackTemplate,
 } from "openvod-jssdk";
-import { formatBitrate, formatDateTime, formatDuration } from "@/lib/format";
+import { formatBitrate, formatDuration } from "@/lib/format";
 import { getSdk } from "@/lib/sdk";
 
 /**
@@ -208,6 +209,7 @@ export function PlayView({ mediaId }: { mediaId: string }) {
   const custom = parseCustomMetadata(detail.custom);
   const templates = view.templates;
   const subtitles = view.subtitles;
+  const isAudio = detail.media_type === "AUDIO";
 
   return (
     <Space direction="vertical" size={16} style={{ width: "100%" }}>
@@ -218,6 +220,29 @@ export function PlayView({ mediaId }: { mediaId: string }) {
           </Button>
         </Link>
       </div>
+
+      {isAudio ? (
+        <Card size="small" styles={{ body: { padding: 16 } }}>
+          <Flex align="center" gap={20} wrap>
+            <div style={{ width: 200, flexShrink: 0 }}>
+              <PosterImage src={detail.poster_url} alt={detail.title || mediaId} />
+            </div>
+            <Space direction="vertical" size={6} style={{ flex: 1, minWidth: 220 }}>
+              <Typography.Title level={4} style={{ margin: 0 }}>
+                {detail.title || mediaId}
+              </Typography.Title>
+              <Typography.Text type="secondary">
+                {formatDuration(detail.duration_ms)} · 媒资 ID {detail.id}
+              </Typography.Text>
+              {custom.description ? (
+                <Typography.Paragraph type="secondary" ellipsis={{ rows: 2 }} style={{ margin: 0 }}>
+                  {custom.description}
+                </Typography.Paragraph>
+              ) : null}
+            </Space>
+          </Flex>
+        </Card>
+      ) : null}
 
       <PlayerStage
         ref={videoRef}
@@ -269,24 +294,47 @@ export function PlayView({ mediaId }: { mediaId: string }) {
       </Card>
 
       <Card
-        title={<Typography.Text strong style={{ fontSize: 18 }}>{detail.title || mediaId}</Typography.Text>}
-        extra={
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            媒资 ID {detail.id}
+        title={
+          <Typography.Text strong style={{ fontSize: isAudio ? 14 : 18 }}>
+            {isAudio ? "媒资信息" : detail.title || mediaId}
           </Typography.Text>
+        }
+        extra={
+          isAudio ? null : (
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              媒资 ID {detail.id}
+            </Typography.Text>
+          )
         }
       >
         <Descriptions size="small" column={{ xs: 1, sm: 2 }}>
           <Descriptions.Item label="分类">{custom.category?.path ?? "—"}</Descriptions.Item>
           <Descriptions.Item label="时长">{formatDuration(detail.duration_ms)}</Descriptions.Item>
-          <Descriptions.Item label="分辨率">
-            {detail.probe?.width && detail.probe?.height
-              ? `${detail.probe.width}×${detail.probe.height}`
-              : "—"}
-          </Descriptions.Item>
-          <Descriptions.Item label="码率">{formatBitrate(detail.probe?.bitrate_bps)}</Descriptions.Item>
-          <Descriptions.Item label="视频编码">{detail.probe?.video_codec ?? "—"}</Descriptions.Item>
-          <Descriptions.Item label="音频编码">{detail.probe?.audio_codec ?? "—"}</Descriptions.Item>
+          {isAudio ? (
+            <>
+              <Descriptions.Item label="音频编码">{detail.probe?.audio_codec ?? "—"}</Descriptions.Item>
+              <Descriptions.Item label="码率">{formatBitrate(detail.probe?.bitrate_bps)}</Descriptions.Item>
+              <Descriptions.Item label="采样率">
+                {detail.probe?.sample_rate ? `${(detail.probe.sample_rate / 1000).toFixed(1)} kHz` : "—"}
+              </Descriptions.Item>
+              <Descriptions.Item label="声道">
+                {detail.probe?.channels
+                  ? `${detail.probe.channels}（${detail.probe.channel_layout ?? "—"}）`
+                  : "—"}
+              </Descriptions.Item>
+            </>
+          ) : (
+            <>
+              <Descriptions.Item label="分辨率">
+                {detail.probe?.width && detail.probe?.height
+                  ? `${detail.probe.width}×${detail.probe.height}`
+                  : "—"}
+              </Descriptions.Item>
+              <Descriptions.Item label="码率">{formatBitrate(detail.probe?.bitrate_bps)}</Descriptions.Item>
+              <Descriptions.Item label="视频编码">{detail.probe?.video_codec ?? "—"}</Descriptions.Item>
+              <Descriptions.Item label="音频编码">{detail.probe?.audio_codec ?? "—"}</Descriptions.Item>
+            </>
+          )}
           <Descriptions.Item label="描述" span="filled">
             {custom.description ?? "—"}
           </Descriptions.Item>
@@ -304,10 +352,6 @@ export function PlayView({ mediaId }: { mediaId: string }) {
             )}
           </Descriptions.Item>
         </Descriptions>
-        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          链路调试：sid={view.sid} · template_id={view.template_id || "（旧布局）"} · expires_at=
-          {formatDateTime(view.expires_at)}
-        </Typography.Text>
       </Card>
     </Space>
   );

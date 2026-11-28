@@ -1063,19 +1063,21 @@ t = ⌊(now + ttl) / ttl⌋ · ttl + ttl           # V：过期时刻；不论�
 
 **媒资列表（`/`）**：
 
-- 数据 `GET /v1/media`（缺省 50 条，§6.1）；卡片网格：封面（`poster_url`，加载失败占位）、标题、时长、分类 path / 标签 / 描述（custom 公开白名单，§8.4）；点击进入播放页；
+- 数据 `GET /v1/media`（缺省 50 条，§6.1）；卡片网格：封面（`poster_url`，加载失败占位）、标题、时长、**类型标签**、分类 path / 标签 / 描述（custom 公开白名单，§8.4）；点击进入播放页；
+- **类型筛选**：顶部「全部 / 视频 / 音频」按 `media_type`（ADR-0023）本地筛选，音频可单独成列表；空态按当前筛选分别提示；
 - 空态：无 READY 媒资 → 提示先去管理端上传 / 转码；加载失败区分 401（重新会话）/ 网络 / CORS。
 
 **播放页（`/play/{id}`）**：
 
 - 进入流程：`GET /v1/media/{id}`（标题 / probe / custom / 字幕轨道元信息）→ `POST /v1/media/{id}/play`（缺省自动选择）→ 播放器加载 `manifest_url`；
-- 布局：播放器（16:9、`maxHeight 70vh`，与管理端皮肤约定一致）→ 工具条 → 元数据区；
+- 布局：播放器（16:9、`maxHeight 70vh`，与管理端皮肤约定一致）→ 工具条 → 元数据区；**音频媒资**（`media_type=AUDIO`）改为：封面 + 标题 / 时长 / 描述 → 紧凑控制条（无画面区）→ 歌词舞台 → 音频元数据；
 - **清晰度控件（核心，2026-10-13 修订为下拉）**：**始终渲染下拉**（antd `Select`，像视频网站的清晰度菜单）——不限数量，1 套 / 上百套产物都可用（下拉自身滚动，不挤占布局）；选项 = `templates[]`（label = `name`，`name=null` 时「模板 {id 前 8 位}」，`is_default` 追加「（默认）」文本）；当前项 = 响应 `template_id`（未指定时由分发端自动选 `templates[]` 第一项，§6.3）；旧布局（`templates` 为空）显示禁用的「默认产物」占位，保证控件位置一致；
   - 切换 = `POST play {template_id}`（复用会话）→ 播放器换源 → **保留进度**：以切换瞬间 `currentTime` 与播放 / 暂停状态恢复（seek 完成后续播状态与原一致；恢复失败静默从头，不阻塞播放）；
   - 切换中控件 loading 且不可重复触发；选中当前项为空操作（不重新 play）；
   - 切换失败（409 `not_playable` / 网络）→ 提示错误，**不打断当前播放**；
 - **字幕**：`subtitles[]` 逐条挂 `<track kind="subtitles" srclang={lang} label={label} default={is_default}>`，`src` = 响应 `url`（`typ=v` token，绑会话，§7.5）；选轨 / 关闭走播放器字幕菜单（皮肤内置）；无字幕时菜单自然不出现；
-- **元数据区**：probe（宽×高 / 视频编码 / 音频编码 / 码率）、custom（分类 / 描述 / 标签）；次要文本展示链路调试信息（`sid` / `template_id` / `expires_at`，便于验收核对）；
+- **TTML 歌词**（ADR-0024，与管理端同一套）：`play` 下发 `lyrics[]`（`id` / `label` / `is_default` / 带 `typ=l` 签名 token 的 `url`）；多轨时下拉切换（默认 `is_default`），原文经 `fetchLyricsText` 拉取 → `adaptTtmlTranslations` 适配行内译文 → `am-lyrics` 逐字高亮 + 点击行跳转；`url` 为空（分发策略未开放）时不渲染歌词区；
+- **元数据区**：视频 = probe（宽×高 / 视频编码 / 音频编码 / 码率），音频 = probe（音频编码 / 码率 / 采样率 / 声道），custom（分类 / 描述 / 标签）；
 - **错误与诊断**：清单 / 分片加载失败 → CORS / token 过期 / 产物不完整提示（复用管理端文案思路，§6.6）；409 `not_playable` / `session_limit` → 直接展示分发端消息；提供「重新播放」（重新 play + 重载，覆盖 token 过期场景）。
 
 ### 11.5 播放器集成（Video.js v10 React）
@@ -1120,8 +1122,8 @@ t = ⌊(now + ttl) / ttl⌋ · ttl + ttl           # V：过期时刻；不论�
 
 - **决策**：浏览器只与 player **同源**通信。新增 catch-all route handler `apps/player/src/app/api/delivery/[...path]/route.ts`，把 `/api/delivery/**` 透传（method / query / `Authorization` / `Range`）到 `DELIVERY_BASE_URL`；SDK 的 `baseUrl` 固定为 `/api/delivery`（以 `window.location.origin` 补全为绝对 URL，SDK 要求 http(s) 形态）；
 - **响应改写**（`apps/player/src/lib/delivery-server.ts`）：
-  - `POST /v1/media/{id}/play`：`manifest_url` 与 `subtitles[].url` 改写为 `/api/delivery/...` 同源路径（`manifestTokenExp` 仍能从 query 解析 `exp`；SDK 仅补「根相对 URL 按 baseUrl 源站解析」，play 流程本身不变）；
-  - HLS 清单（主 / 子）：URI 行与标签属性 `URI="..."`（`EXT-X-KEY` 密钥地址等）逐条改写；改写规则 = 分发端本机/私有地址 **或** 播放链路路径（`/v1/media/{id}/manifest|key|subtitles`）一律代理，公网对象存储 / CDN 分片保持直连；
+  - `POST /v1/media/{id}/play`：`manifest_url`、`subtitles[].url` 与 `lyrics[].url` 改写为 `/api/delivery/...` 同源路径（`manifestTokenExp` 仍能从 query 解析 `exp`；SDK 仅补「根相对 URL 按 baseUrl 源站解析」，play 流程本身不变）；歌词必须改写——分发端下发的公网基址可能还没部署歌词路由，直连会 404；
+  - HLS 清单（主 / 子）：URI 行与标签属性 `URI="..."`（`EXT-X-KEY` 密钥地址等）逐条改写；改写规则 = 分发端本机/私有地址 **或** 播放链路路径（`/v1/media/{id}/manifest|key|subtitles|lyrics`）一律代理，公网对象存储 / CDN 分片保持直连；
   - 代理响应统一 `Cache-Control: no-store`（清单 / 密钥的 P0 纪律在代理层同样生效）；
 - **字节取向不变**：公网分片 URL 不改写、字节不经过 player 进程；只有浏览器不可达的回环 / 私有网段地址（本地 RustFS 等开发形态）才由代理转发，属体验环境便利而非生产路径；
 - **配置收敛**：`DELIVERY_BASE_URL` 成为唯一分发端地址（服务端）；`PLAYER_PUBLIC_DELIVERY_BASE_URL` / `NEXT_PUBLIC_DELIVERY_BASE_URL` 与 `/api/session` 的 `delivery_base` 字段退场（env 里残留无副作用）；

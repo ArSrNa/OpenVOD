@@ -52,12 +52,15 @@ describe("toProxyPath", () => {
     );
   });
 
-  test("公网分发端播放链路（清单 / 密钥 / 字幕）也走代理，避免依赖 DELIVERY_CORS_ORIGINS", () => {
+  test("公网分发端播放链路（清单 / 密钥 / 字幕 / 歌词）也走代理，避免依赖 DELIVERY_CORS_ORIGINS", () => {
     expect(toProxyPath("https://vod.example.com/v1/media/m1/key?t=k")).toBe(
       `${DELIVERY_PROXY_PREFIX}/v1/media/m1/key?t=k`,
     );
     expect(toProxyPath("https://vod.example.com/v1/media/m1/subtitles/s1.vtt?t=v")).toBe(
       `${DELIVERY_PROXY_PREFIX}/v1/media/m1/subtitles/s1.vtt?t=v`,
+    );
+    expect(toProxyPath("https://vod.example.com/v1/media/m1/lyrics/l1.ttml?v=1&t=l")).toBe(
+      `${DELIVERY_PROXY_PREFIX}/v1/media/m1/lyrics/l1.ttml?v=1&t=l`,
     );
   });
 
@@ -110,7 +113,7 @@ describe("rewritePlaylist", () => {
 });
 
 describe("rewritePlayResponse", () => {
-  test("manifest_url 与 subtitles[].url 改写，其余字段原样", () => {
+  test("manifest_url、字幕 / 歌词轨 URL 改写，其余字段原样", () => {
     const out = rewritePlayResponse({
       sid: "s1",
       manifest_url: "http://127.0.0.1:9000/v1/media/m1/manifest/master.m3u8?t=m",
@@ -118,9 +121,15 @@ describe("rewritePlayResponse", () => {
       template_id: "t1",
       templates: [{ id: "t1", name: null, is_default: true }],
       subtitles: [{ id: "s1", lang: "zh", label: "中文", is_default: true, url: "http://127.0.0.1:9000/v1/media/m1/subtitles/s1.vtt?t=v" }],
+      lyrics: [
+        { id: "l1", label: "中文", is_default: true, url: "https://vod.example.com/v1/media/m1/lyrics/l1.ttml?v=1&t=l" },
+        { id: "l2", label: "英文", is_default: false, url: "" },
+      ],
     });
     expect(out.manifest_url).toBe(`${DELIVERY_PROXY_PREFIX}/v1/media/m1/manifest/master.m3u8?t=m`);
     expect(out.subtitles[0].url).toBe(`${DELIVERY_PROXY_PREFIX}/v1/media/m1/subtitles/s1.vtt?t=v`);
+    expect(out.lyrics[0].url).toBe(`${DELIVERY_PROXY_PREFIX}/v1/media/m1/lyrics/l1.ttml?v=1&t=l`);
+    expect(out.lyrics[1].url).toBe(""); // 策略未开放的空 URL 保持原样
     expect(out.sid).toBe("s1");
     expect(out.templates).toEqual([{ id: "t1", name: null, is_default: true }]);
   });

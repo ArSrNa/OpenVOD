@@ -56,6 +56,7 @@ function makeDeps(over: Partial<SubtitleDeps> = {}) {
         lang: data.lang,
         label: data.label,
         isDefault: data.isDefault,
+        sourceFormat: "vtt",
         status: "READY",
         storageKey: data.storageKey,
         bytes: data.bytes,

@@ -1,8 +1,9 @@
 "use client";
 
-// 上传视频页（/media/upload，spec.md §9，2026-10-01）：
-// 拖拽上传区（多文件、video/*）+ 上传任务列表（客户端队列 lib/upload-manager.ts 承载，
+// 上传页（/upload，spec.md §9；2026-11-29 起视频 / 音频合并为一页）：
+// 拖拽上传区（多文件、视频 + 音频）+ 上传任务列表（客户端队列 lib/upload-manager.ts 承载，
 // 本页只做展示与操作入口——并发 2、切页不中断、取消 / 重试 / 移除 / 清空已完成）。
+// 媒资类型由服务端按扩展名推断（与 lib/media.ts 的 mediaTypeFor 一致），页面不再区分入口。
 // 任务实时更新由队列 notify 驱动（useSyncExternalStore 订阅，无轮询 / SSE，§9.3）。
 import { CloudUploadOutlined, InboxOutlined } from "@ant-design/icons";
 import { Button, Progress, Space, Table, Tag, Tooltip, Typography, Upload } from "antd";
@@ -42,6 +43,14 @@ function formatElapsed(ms: number): string {
 
 // 表体限高 + 横向滚动（列宽合计，spec.md §3.0 表格滚动约定）
 const TABLE_MIN_WIDTH = 1310;
+
+/** 音频扩展名（与 lib/media.ts 的 AUDIO_EXTS 保持一致）：只用于「去哪个列表」的跳转 */
+const AUDIO_EXTS = new Set(["mp3", "m4a", "aac", "wav", "flac", "ogg", "opus"]);
+
+function isAudioFilename(filename: string): boolean {
+  const ext = /\.([a-z0-9]{1,10})$/i.exec(filename.trim())?.[1];
+  return ext ? AUDIO_EXTS.has(ext.toLowerCase()) : false;
+}
 
 export function MediaUpload() {
   const router = useRouter();
@@ -217,7 +226,7 @@ export function MediaUpload() {
               size="small"
               type="link"
               style={{ paddingInline: 4 }}
-              onClick={() => router.push("/media")}
+              onClick={() => router.push(isAudioFilename(task.filename) ? "/audio" : "/media")}
             >
               去媒资列表
             </Button>,
@@ -266,7 +275,7 @@ export function MediaUpload() {
     <div>
       <Upload.Dragger
         multiple
-        accept="video/*"
+        accept="video/*,audio/*,.mp3,.m4a,.aac,.wav,.flac,.ogg,.opus"
         showUploadList={false}
         beforeUpload={(file) => {
           // 关闭 antd 默认 POST：本次选择 / 拖入的文件逐个加入任务列表（不立即上传，
@@ -278,9 +287,10 @@ export function MediaUpload() {
         <p className="ant-upload-drag-icon">
           <InboxOutlined />
         </p>
-        <p className="ant-upload-text">点击或拖拽视频到此区域上传</p>
+        <p className="ant-upload-text">点击或拖拽视频 / 音频到此区域上传</p>
         <p className="ant-upload-hint">
-          支持一次拖入多个文件，当前并发数：{UPLOAD_CONCURRENCY}
+          可一次拖入多个文件，当前并发数：
+          {UPLOAD_CONCURRENCY}
         </p>
       </Upload.Dragger>
 
@@ -326,7 +336,7 @@ export function MediaUpload() {
           pagination={false}
           size="middle"
           scroll={{ x: TABLE_MIN_WIDTH, y: bodyHeight }}
-          locale={{ emptyText: "暂无上传任务，拖入视频文件加入列表" }}
+          locale={{ emptyText: "暂无上传任务，拖入视频或音频文件加入列表" }}
         />
       </div>
     </div>

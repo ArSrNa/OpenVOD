@@ -118,6 +118,8 @@ func New(o Options) http.Handler {
 		r.Get("/media/{id}/key", a.handleKey)
 		// 字幕 VTT（token(v)；spec.md §7.5）：未带 / 非法 / 已吊销 token 一律 403（P0 门禁）
 		r.Get("/media/{id}/subtitles/{trackId}.vtt", a.handleSubtitle)
+		// TTML 歌词（token(l)；ADR-0024）：与字幕分开的独立端点
+		r.Get("/media/{id}/lyrics/{trackId}.ttml", a.handleLyrics)
 
 		// 兜底
 		r.NotFound(func(w http.ResponseWriter, _ *http.Request) {
@@ -197,7 +199,7 @@ func (a *api) handleMediaList(w http.ResponseWriter, r *http.Request) {
 	for i := range rows {
 		// 分发策略（ADR-0022）：播放范围外直接不出现；范围内但没有任何允许产物的也剔除，
 		// 保证「列表里点得进去就放得了」（delivery-policy.md §4.1）
-		if !scope.AllowsMedia(rows[i].ID, rows[i].CategoryID.String) {
+		if !scope.AllowsMediaType(rows[i].MediaType) || !scope.AllowsMedia(rows[i].ID, rows[i].CategoryID.String) {
 			continue
 		}
 		if len(scope.policy.TemplateIDs) > 0 && !a.mediaHasAllowedProduct(ctx, &rows[i], scope.policy.TemplateIDs) {
@@ -224,8 +226,8 @@ func (a *api) handleMediaDetail(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, contracts.Internal, "查询媒资失败")
 		return
 	}
-	// 播放范围外的媒资按「不存在」处理：不泄露存在性，海报 URL 同样拿不到（ADR-0022 §6 B）
-	if !scope.AllowsMedia(media.ID, media.CategoryID.String) {
+	// 播放范围 / 媒资类型外的媒资按「不存在」处理：不泄露存在性，海报 URL 同样拿不到（ADR-0022 §6 B / ADR-0025）
+	if !scope.AllowsMediaType(media.MediaType) || !scope.AllowsMedia(media.ID, media.CategoryID.String) {
 		writeError(w, http.StatusNotFound, contracts.NotFound, "媒资不存在")
 		return
 	}
@@ -233,14 +235,20 @@ func (a *api) handleMediaDetail(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		a.o.Logger.Warn("查询字幕失败", "err", err, "media_id", mediaID)
 	}
+	lyricRows, err := a.o.DB.ReadyLyrics(r.Context(), mediaID)
+	if err != nil {
+		a.o.Logger.Warn("查询歌词失败", "err", err, "media_id", mediaID)
+	}
 	detail := contracts.MediaDetail{
 		ID:         media.ID,
 		Title:      media.Title,
 		Status:     media.Status,
+		MediaType:  contracts.MediaType(media.MediaType),
 		Playable:   media.Status == "READY",
 		DurationMS: nullableInt(media.DurationMs),
 		Probe:      parseProbe(media.Probe),
 		Subtitles:  make([]contracts.Subtitle, 0, len(subs)),
+		Lyrics:     make([]contracts.Lyric, 0, len(lyricRows)),
 		// 自定义元数据按**公开白名单**输出（category / description / tags，spec.md §8.4）
 		Custom:    parseCustomMetadata(media.CustomData),
 		PosterURL: a.posterURL(r.Context(), media.PosterKey.String),
@@ -250,6 +258,11 @@ func (a *api) handleMediaDetail(w http.ResponseWriter, r *http.Request) {
 			ID: s.ID, Lang: s.Lang, Label: s.Label, IsDefault: s.IsDefault,
 		})
 	}
+	for _, l := range lyricRows {
+		detail.Lyrics = append(detail.Lyrics, contracts.Lyric{
+			ID: l.ID, Label: l.Label, IsDefault: l.IsDefault,
+		})
+	}
 	writeJSON(w, http.StatusOK, detail)
 }
 
@@ -257,6 +270,7 @@ func (a *api) mediaListItem(ctx context.Context, m *store.Media) contracts.Item 
 	return contracts.Item{
 		ID:         m.ID,
 		Title:      m.Title,
+		MediaType:  contracts.MediaType(m.MediaType),
 		DurationMS: nullableInt(m.DurationMs),
 		PosterURL:  a.posterURL(ctx, m.PosterKey.String),
 		// 自定义元数据按公开白名单输出（与详情一致，spec.md §8.4）
@@ -312,7 +326,7 @@ func (a *api) handlePlay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 播放范围外：与详情一致返回 404（不泄露存在性），知道 ID 也绕不过去
-	if !scope.AllowsMedia(media.ID, media.CategoryID.String) {
+	if !scope.AllowsMediaType(media.MediaType) || !scope.AllowsMedia(media.ID, media.CategoryID.String) {
 		writeError(w, http.StatusNotFound, contracts.NotFound, "媒资不存在")
 		return
 	}
@@ -402,6 +416,12 @@ func (a *api) handlePlay(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, contracts.Internal, "签发播放凭证失败")
 		return
 	}
+	lyrics, err := a.signLyricsURLs(ctx, mediaID, uid, scope.LyricsAllowed(), now)
+	if err != nil {
+		a.o.Logger.Error("签发歌词凭证失败", "err", err, "media_id", mediaID)
+		writeError(w, http.StatusInternalServerError, contracts.Internal, "签发播放凭证失败")
+		return
+	}
 
 	writeJSON(w, http.StatusOK, contracts.PlaybackResponse{
 		Sid:         sid,
@@ -409,6 +429,7 @@ func (a *api) handlePlay(w http.ResponseWriter, r *http.Request) {
 		ExpiresAt:   expiresAt.UTC().Format(time.RFC3339),
 		TemplateID:  tpl,
 		Subtitles:   subtitles,
+		Lyrics:      lyrics,
 		Templates:   templates,
 	})
 }
@@ -527,6 +548,42 @@ func (a *api) signSubtitleURLs(ctx context.Context, mediaID, uid string, withURL
 			Label:     rows[i].Label,
 			IsDefault: rows[i].IsDefault,
 			URL: fmt.Sprintf("%s/v1/media/%s/subtitles/%s.vtt?v=%d&t=%s",
+				a.publicBase(ctx), url.PathEscape(mediaID),
+				url.PathEscape(rows[i].ID), rows[i].ContentVersion, url.QueryEscape(tok)),
+		})
+	}
+	return out, nil
+}
+
+/**
+ * signLyricsURLs 随 play 下发 TTML 歌词轨与签名 URL（ADR-0024）。
+ * 形态与字幕一致：共享 token（不绑会话，窗口对齐 exp）、?v= 内容版本、策略关闭时 url 为空。
+ */
+func (a *api) signLyricsURLs(ctx context.Context, mediaID, uid string, withURL bool, now time.Time) ([]contracts.PlaybackLyric, error) {
+	rows, err := a.o.DB.ReadyLyrics(ctx, mediaID)
+	if err != nil {
+		a.o.Logger.Warn("查询歌词轨道失败", "err", err, "media_id", mediaID)
+		return []contracts.PlaybackLyric{}, nil
+	}
+	out := make([]contracts.PlaybackLyric, 0, len(rows))
+	if len(rows) == 0 {
+		return out, nil
+	}
+	if !withURL {
+		for i := range rows {
+			out = append(out, contracts.PlaybackLyric{ID: rows[i].ID, Label: rows[i].Label, IsDefault: rows[i].IsDefault, URL: ""})
+		}
+		return out, nil
+	}
+	exp := subtitleSharedExp(now, a.o.Cfg.SubtitleTTLSec)
+	tok, err := a.signTokenFor(token.TypeLyrics, mediaID, "", uid, exp)
+	if err != nil {
+		return nil, err
+	}
+	for i := range rows {
+		out = append(out, contracts.PlaybackLyric{
+			ID: rows[i].ID, Label: rows[i].Label, IsDefault: rows[i].IsDefault,
+			URL: fmt.Sprintf("%s/v1/media/%s/lyrics/%s.ttml?v=%d&t=%s",
 				a.publicBase(ctx), url.PathEscape(mediaID),
 				url.PathEscape(rows[i].ID), rows[i].ContentVersion, url.QueryEscape(tok)),
 		})
@@ -925,6 +982,71 @@ func (a *api) handleSubtitle(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(body)
 }
 
+/**
+ * handleLyrics 输出某条 TTML 歌词轨的原文（ADR-0024）。
+ * 校验顺序同字幕：trackId 白名单 → token(l) + mid 绑定 → 策略歌词开关 → 内容版本 → 按 storageKey 读对象。
+ * 输出 application/ttml+xml，缓存策略与字幕一致（共享 token 可缓存 / 会话 token no-store）。
+ */
+func (a *api) handleLyrics(w http.ResponseWriter, r *http.Request) {
+	mediaID := chi.URLParam(r, "id")
+	trackID := chi.URLParam(r, "trackId")
+	if !subtitleTrackIDPattern.MatchString(trackID) {
+		writeError(w, http.StatusNotFound, contracts.NotFound, "歌词轨道不存在")
+		return
+	}
+	p, ok := a.authorize(w, r, token.TypeLyrics, mediaID)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	// 歌词可访问性（ADR-0024）：共享 token 带 uid，按账号当前策略判定
+	if p.Uid != "" {
+		user, err := a.o.DB.UserByID(ctx, p.Uid)
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusForbidden, contracts.LyricsNotAllowed, "该账号无歌词访问权限")
+			return
+		}
+		if err != nil {
+			a.o.Logger.Error("查询用户分发策略失败", "err", err, "user_id", p.Uid)
+			writeError(w, http.StatusInternalServerError, contracts.Internal, "查询歌词权限失败")
+			return
+		}
+		if !parseDistributionPolicy(user.DistributionPolicy.String).Lyrics {
+			writeError(w, http.StatusForbidden, contracts.LyricsNotAllowed, "该账号无歌词访问权限")
+			return
+		}
+	}
+	row, err := a.o.DB.LyricsByTrackID(ctx, mediaID, trackID)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, contracts.NotFound, "歌词轨道不存在（未就绪或已删除）")
+		return
+	}
+	if err != nil {
+		a.o.Logger.Error("查询歌词轨道失败", "err", err, "media_id", mediaID, "track_id", trackID)
+		writeError(w, http.StatusInternalServerError, contracts.Internal, "查询歌词失败")
+		return
+	}
+	if vRaw := r.URL.Query().Get("v"); vRaw == "" && p.Sid == "" {
+		writeError(w, http.StatusForbidden, contracts.BadToken, "共享 token 必须携带歌词内容版本参数 v")
+		return
+	} else if vRaw != "" {
+		if v, err := strconv.Atoi(vRaw); err != nil || v != row.ContentVersion {
+			writeError(w, http.StatusForbidden, contracts.BadToken, "歌词内容版本已更新，请重新播放获取新地址")
+			return
+		}
+	}
+	body, err := a.o.Blob.Get(ctx, row.StorageKey)
+	if err != nil {
+		writeError(w, http.StatusNotFound, contracts.NotFound, "歌词文件不存在（可能已被清理）")
+		return
+	}
+	w.Header().Set("Content-Type", "application/ttml+xml; charset=utf-8")
+	w.Header().Set("Cache-Control", subtitleCacheControl(p.Sid == "", a.o.Cfg.SubtitleCacheMaxAgeSec))
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
+}
+
 // ---- 鉴权 / 校验辅助 ----
 
 /**
@@ -949,10 +1071,10 @@ func (a *api) authorize(w http.ResponseWriter, r *http.Request, typ, mediaID str
 		return token.Payload{}, false
 	}
 	// 共享 token（sid 省略，ADR-0009 2026-11-13 修订）：不绑会话，验签即信任（typ+mid+exp），
-	// 仅限 typ=v 字幕 —— URL 跨会话稳定是 CDN 缓存的前提，吊销收敛于版本推进 + TTL 窗口。
+	// 仅限 typ=v 字幕 / typ=l 歌词 —— URL 跨会话稳定是 CDN 缓存的前提，吊销收敛于版本推进 + TTL 窗口。
 	if p.Sid == "" {
-		if typ != token.TypeSubtitle {
-			writeError(w, http.StatusForbidden, contracts.BadToken, "共享 token 仅限字幕资源")
+		if typ != token.TypeSubtitle && typ != token.TypeLyrics {
+			writeError(w, http.StatusForbidden, contracts.BadToken, "共享 token 仅限字幕 / 歌词资源")
 			return token.Payload{}, false
 		}
 		return p, true

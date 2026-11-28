@@ -46,6 +46,23 @@ export function countSubtitlesByMedia(objs: StorageObject[]): Map<string, number
   return counts;
 }
 
+/** 歌词对象键：`proceed/{id}/lyrics/xxx.ttml`（保留段，ADR-0024） */
+const LYRICS_OBJECT_RE = new RegExp(
+  `^${STORAGE_PARTITIONS.proceed}/(${MEDIA_ID_CHARS})/${PROCEED_RESERVED_SEGMENTS[1]}/[^/]+\\.ttml$`,
+  "i",
+);
+
+/** 统计各媒资的歌词对象数（ADR-0024；媒资列表 / 歌词管理用） */
+export function countLyricsByMedia(objs: StorageObject[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const o of objs) {
+    const m = LYRICS_OBJECT_RE.exec(o.key);
+    if (!m) continue;
+    counts.set(m[1], (counts.get(m[1]) ?? 0) + 1);
+  }
+  return counts;
+}
+
 /** 旧布局产物在 URL / 表单里的占位 ID（该层没有模板段；spec.md §1.3） */
 export const PRODUCT_LEGACY_ID = "legacy";
 

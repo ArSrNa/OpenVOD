@@ -10,6 +10,8 @@
 export interface MediaListItem {
   id: string;
   title: string;
+  /** 媒资类型（ADR-0023） */
+  media_type: "VIDEO" | "AUDIO";
   poster_url: string | null;
   duration_ms: number | null;
   /** 自定义元数据公开白名单（spec.md §8.4）；展示前用 `parseCustomMetadata` 收敛 */
@@ -22,6 +24,10 @@ export interface MediaProbe {
   height: number | null;
   video_codec: string | null;
   audio_codec: string | null;
+  audio_profile: string | null;
+  sample_rate: number | null;
+  channels: number | null;
+  channel_layout: string | null;
   bitrate_bps: number | null;
 }
 
@@ -30,8 +36,22 @@ export interface MediaSubtitle {
   id: string;
   /** BCP-47 */
   lang: string;
+  /** 上传来源格式（ADR-0024） */
+  source_format: "VTT" | "SRT" | "LRC";
   label: string;
   is_default: boolean;
+}
+
+/** TTML 歌词轨元信息（ADR-0024）：多轨按独立 ID，不按语言 */
+export interface MediaLyric {
+  id: string;
+  label: string;
+  is_default: boolean;
+}
+
+/** 播放链路歌词轨（play 下发）：`url` 为带 typ=l 签名 token 的 .ttml 地址 */
+export interface PlaybackLyric extends MediaLyric {
+  url: string;
 }
 
 /** `GET /v1/media/{id}` 详情（非 READY 仍返回详情，`playable=false`） */
@@ -39,6 +59,7 @@ export interface MediaDetail extends MediaListItem {
   status: string;
   probe: MediaProbe | null;
   subtitles: MediaSubtitle[];
+  lyrics: MediaLyric[];
   playable: boolean;
 }
 
@@ -83,6 +104,7 @@ export type DeliveryErrorCode =
   | "session_limit"
   | "template_not_allowed"
   | "subtitle_not_allowed"
+  | "lyrics_not_allowed"
   | "rate_limited"
   | "not_implemented"
   | "internal";

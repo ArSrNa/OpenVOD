@@ -12,13 +12,13 @@ out_dir="apps/delivery/internal/contracts"
 mkdir -p "$out_dir"
 rm -f "$out_dir"/*.go
 
-for f in packages/contracts/jsonschema/*.json; do
-  name="$(basename "$f" .json)"
-  quicktype --src-lang schema --lang go \
-    --top-level "$name" --package contracts \
-    --just-types-and-package \
-    -o "$out_dir/${name}.go" "$f"
-  echo "gen  $out_dir/${name}.go"
-done
+# 一次性喂全部 schema：逐文件生成时，跨 schema 共用的枚举（MediaType / SourceFormat /
+# Code 等）会在多个 .go 里各定义一次，同包编译报 redeclared（ADR-0023/0024 引入后实测）。
+# quicktype 合并输入后共享类型只生成一次，字段集合与逐文件完全一致（已对比 96 个字段）。
+quicktype --src-lang schema --lang go \
+  --package contracts \
+  --just-types-and-package \
+  -o "$out_dir/contracts.go" packages/contracts/jsonschema/*.json
+echo "gen  $out_dir/contracts.go"
 
 echo "完成。生成物已入库，变更需提交（CI: bun run check:contracts-go）"

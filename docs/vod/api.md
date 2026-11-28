@@ -40,12 +40,13 @@
 `code` 取值（`packages/shared ERROR_CODES`，Go 侧 `internal/contracts/ErrorEnvelope.go` 对齐）：
 
 `unauthorized` · `invalid_credentials` · `forbidden` · `bad_request` · `bad_token` · `not_found` ·
-`not_playable` · `session_limit` · `template_not_allowed` · `subtitle_not_allowed` ·
+`not_playable` · `session_limit` · `template_not_allowed` · `subtitle_not_allowed` · `lyrics_not_allowed` ·
 `rate_limited` · `not_implemented` · `internal`
 
 约定：**409 冲突复用 `bad_request`**（管理端历史口径，消息说明原因）；分发端分别使用
-`not_playable`（409，产物/状态不可播）、`session_limit`（409，并发上限），以及分发策略的两枚
-403：`template_not_allowed`（该账号不允许这套转码产物）、`subtitle_not_allowed`（该账号无字幕权限）。
+`not_playable`（409，产物/状态不可播）、`session_limit`（409，并发上限），以及分发策略的三枚
+403：`template_not_allowed`（该账号不允许这套转码产物）、`subtitle_not_allowed`（该账号无字幕权限）、
+`lyrics_not_allowed`（该账号无歌词权限）。
 
 ### 0.3 其它通用纪律
 
@@ -87,12 +88,12 @@
 
 | 端点 | 请求 | 成功响应 | 主要错误 |
 |---|---|---|---|
-| `GET /api/admin/media` | — | `200 {total, items[]}`；条目 = `{id, title\|null, status\|null, posterKey\|null, category\|null, description\|null, tags[], ext, key, size, lastModified?, uploadedAt\|null, assets{proceed,cover,metadata}, products[], subtitleCount}` 🆕（`category/description/tags/uploadedAt`） | `500` |
-| `POST /api/admin/media/upload/init?filename=<name>&title=<可选展示名>` | — | `201 {id, title, ext, key, uploadUrl, expiresAt}`；`uploadUrl` = `original/{id}.{ext}` 的预签名 **PUT**（TTL 6h，不经 CDN） | `400` 缺 `filename` / 无法识别扩展名；`500` 预签名或 DB 失败 |
+| `GET /api/admin/media` | — | `200 {total, items[]}`；条目 = `{id, title\|null, mediaType:"VIDEO"\|"AUDIO", status\|null, posterKey\|null, category\|null, description\|null, tags[], ext, key, size, lastModified?, uploadedAt\|null, assets{proceed,cover,metadata}, products[], subtitleCount, lyricsCount}`（ADR-0023/0024） | `500` |
+| `POST /api/admin/media/upload/init?filename=<name>&title=<可选展示名>` | — | `201 {id, title, ext, key, uploadUrl, expiresAt}`；`uploadUrl` = `original/{id}.{ext}` 的预签名 **PUT**（TTL 6h，不经 CDN）；`mediaType` 按扩展名推断（音频扩展名 → `AUDIO`，ADR-0023） | `400` 缺 `filename` / 无法识别扩展名；`500` 预签名或 DB 失败 |
 | `POST /api/admin/media/upload/complete` | JSON `{id}` | `200 {id, title, ext, key, size, metadata:{status:"pending"}}`；HEAD 确认对象后异步生成元数据（同旧上传端点，best-effort，可手动 `POST /{id}/metadata` 重跑） | `400` 缺 id / id 形状非法；`404` 占位行不存在；`409` 对象未写入（上传中断）；`500` |
 | `POST /api/admin/media/upload/abort` | JSON `{id}` | `200 {aborted: boolean}`；删残留对象与占位行，幂等 | `400` 缺 id；`409` 已产生转码产物（改走 `DELETE /api/admin/media/{id}`）；`500` |
 | `POST /api/admin/media/upload?filename=<name>&title=<可选展示名>` | **原始字节流**（`Content-Type` 任意，流式接收） | `201 {id, title, ext, key, size, metadata}`；**旧流式端点，管理端 2026-11-17 起不再调用（保留兼容）**；上传完毕后异步自动生成元数据（2026-09-30）：响应**立即返回**、`metadata = {status:"pending"}`，探测在响应发送后由后台任务执行（Next `after()`：ffprobe → `metadata/{id}/probe.json` + `media.probe` / `duration_ms`）——best-effort，失败只告警（可手动 `POST /{id}/metadata` 重跑）；管理端以**递增间隔轮询详情**直至 `probe` 就绪（约 30s 上限） | `400` 空体 / 缺 `filename` / 无法识别扩展名；`500` 存储或 DB 失败（自动探测失败**不算**上传失败） |
-| `GET /api/admin/media/{id}` | 路径 `id` 为纯数字 | `200` 详情：`{id, title, status, ext, size, lastModified, uploadedAt\|null, createdAt, updatedAt, durationMs, posterKey, sourceKey, probe, custom{category,description,tags}, customData, assets{...}, products[], productSettings{visible_template_ids,default_template_id}}` 🆕（`uploadedAt`；2026-11-15 起 `products[]` 每项带 `isVisible` / `isDefault`） | `400` ID 形状非法；`404` 媒资不存在 |
+| `GET /api/admin/media/{id}` | 路径 `id` 为纯数字 | `200` 详情：`{id, title, mediaType, status, ext, size, lastModified, uploadedAt\|null, createdAt, updatedAt, durationMs, posterKey, sourceKey, probe, custom{category,description,tags}, customData, assets{...}, products[], productSettings{visible_template_ids,default_template_id}}`（`mediaType` 见 ADR-0023；`probe` 含音频字段） | `400` ID 形状非法；`404` 媒资不存在 |
 | `PATCH /api/admin/media/{id}` 🆕 | `UpdateMediaRequest`（见下） | `200` 按传入字段增量返回：`{id, title?, custom?, customData?, customDataKey?, customDataWritten?}` | `400` 校验失败 / 至少一字段；`404` 媒资未入库或分类不存在；`500` |
 | `DELETE /api/admin/media/{id}` | — | `200 {removed: boolean}` | `400` ID 形状非法；`500` |
 | `GET /api/admin/media/{id}/original` | — | `302` → 对象存储预签名 GET（TTL 600s，可经 `STORAGE_CDN_BASE_URL`）；响应 `no-store` | `404` 原始文件不存在 |
@@ -157,8 +158,8 @@ Cookie: <better-auth session>
 
 | 端点 | 请求 | 成功响应 | 主要错误 |
 |---|---|---|---|
-| `GET /api/admin/categories` | — | `200 {total, items[]}`；条目 = `{id, name, description\|null, parent_id\|null, sort_order, is_system, media_count, descendant_media_count, created_at, updated_at}` | `500` |
-| `POST /api/admin/categories` | `CreateMediaCategoryRequest` | `201 {item}` | `400` zod；`404` 上级分类不存在；`409` 同级重名 |
+| `GET /api/admin/categories?kind=<VIDEO\|AUDIO>` | 可选 `kind` 过滤（缺省返回全部） | `200 {total, items[]}`；条目 = `{id, kind:"VIDEO"\|"AUDIO", name, description\|null, parent_id\|null, sort_order, is_system, media_count, descendant_media_count, created_at, updated_at}`（ADR-0025） | `500` |
+| `POST /api/admin/categories` | `CreateMediaCategoryRequest`（`kind` 默认 `VIDEO`） | `201 {item}` | `400` zod / 父子类型不一致；`404` 上级分类不存在；`409` 同类型同级重名 |
 | `PATCH /api/admin/categories/{id}` | `UpdateMediaCategoryRequest`（partial，至少一字段） | `200 {item, refreshed_media}` | `400` zod；`404` 分类不存在 / 上级不存在；`409` 同级重名 / 环路 |
 | `DELETE /api/admin/categories/{id}` | — | `200 {id, name, affected_media, moved_to, refreshed_media}` | `404` 分类不存在；`409` 系统默认分类 / 有子分类 |
 
@@ -166,7 +167,8 @@ Cookie: <better-auth session>
 
 | 字段 | 说明 |
 |---|---|
-| `name` | trim 后 1..64（`MEDIA_CATEGORY_NAME_MAX`）；**同一上级下唯一**（顶级也一样，顶级 `parent_id IS NULL` 的唯一性靠应用层） |
+| `kind` | `VIDEO` / `AUDIO`（ADR-0025）：视频 / 音频各一棵分类树、各自一个默认「其他」；**创建后不可修改**，父子必须同类型 |
+| `name` | trim 后 1..64（`MEDIA_CATEGORY_NAME_MAX`）；**同一类型、同一上级下唯一**（顶级也一样，顶级 `parent_id IS NULL` 的唯一性靠应用层） |
 | `description` | ≤ 191（`MEDIA_CATEGORY_DESCRIPTION_MAX`）；`null` = 清空 |
 | `parent_id` | 上级分类；缺省 / `null` = 顶级；**无限层级**；移动时禁止环路（不得挂到自身或自身子孙下 → 409） |
 | `sort_order` | 同级排序，0..10000（越小越靠前） |
@@ -209,8 +211,8 @@ DELETE /api/admin/categories/cother00000000000000000    # 默认分类
 
 | 端点 | 请求 | 成功响应 | 主要错误 |
 |---|---|---|---|
-| `GET /api/admin/media/{id}/subtitles` | — | `200 {items[]}`；轨道 = `{id, lang, label, is_default, status, bytes, content_version, storage_key, storage_ok\|null, created_at, updated_at}` | `400` ID 形状；`404` 媒资未入库 |
-| `POST /api/admin/media/{id}/subtitles?lang=<BCP-47>&label=<名>&is_default=<true\|1>` | **原始字幕字节流**（`.vtt` 或 `.srt`，SRT 自动转 VTT，≤5 MiB） | `201 {item}` | `400` 空体 / 语言标签非法 / VTT 校验失败；`409` 同媒资同语言；`404` 媒资未入库 |
+| `GET /api/admin/media/{id}/subtitles` | — | `200 {items[]}`；轨道 = `{id, lang, source_format:"VTT"\|"SRT"\|"LRC", label, is_default, status, bytes, content_version, storage_key, storage_ok\|null, created_at, updated_at}` | `400` ID 形状；`404` 媒资未入库 |
+| `POST /api/admin/media/{id}/subtitles?lang=<BCP-47>&label=<名>&is_default=<true\|1>` | **原始字幕字节流**（`.vtt` / `.srt` / `.lrc` 自动识别，统一转 WebVTT 存储，≤5 MiB，ADR-0024） | `201 {item}` | `400` 空体 / 语言标签非法 / 字幕校验失败；`409` 同媒资同语言；`404` 媒资未入库 |
 | `PATCH /api/admin/media/{id}/subtitles/{trackId}` | `{label?, lang?, is_default?}`（至少一字段） | `200 {item}` | `400`；`409` 改语言撞轨；`404` 轨道不存在 |
 | `DELETE /api/admin/media/{id}/subtitles/{trackId}` | — | `200 {removed: true, item}` | `404` |
 | `GET /api/admin/media/{id}/subtitles/{trackId}/content` | — | `200` 原始字节，`Content-Type: text/vtt; charset=utf-8`，`no-store` | `404` 轨道 / 对象缺失 |
@@ -218,13 +220,26 @@ DELETE /api/admin/categories/cother00000000000000000    # 默认分类
 
 语言按 BCP-47（输入兼容 `zh_CN` / `en_US`，服务端归一化）；首条轨道自动成为默认轨；`trackId` 为 cuid 形状。
 
+### 1.3b TTML 歌词轨（ADR-0024，与字幕分开）
+
+| 端点 | 请求 | 成功响应 | 主要错误 |
+|---|---|---|---|
+| `GET /api/admin/media/{id}/lyrics` | — | `200 {items[]}`；轨道 = `{id, label, is_default, status, bytes, content_version, storage_key, storage_ok\|null, created_at, updated_at}` | `400` ID 形状；`404` 媒资未入库 |
+| `POST /api/admin/media/{id}/lyrics?label=<名>&is_default=<true\|1>` | **原始 TTML 字节流**（原样存储，≤5 MiB） | `201 {item}`；落 `proceed/{id}/lyrics/{trackId}.ttml` | `400` 空体 / 非 UTF-8 / 非 TTML / 展示名非法；`404` 媒资未入库 |
+| `PATCH /api/admin/media/{id}/lyrics/{trackId}` | `{label?, is_default?}`（至少一字段） | `200 {item}` | `400`；`404` 轨道不存在 |
+| `DELETE /api/admin/media/{id}/lyrics/{trackId}` | — | `200 {id}` | `404` |
+| `GET /api/admin/media/{id}/lyrics/{trackId}/content` | — | `200` 原始 TTML，`Content-Type: application/ttml+xml; charset=utf-8`，`no-store` | `404` 轨道 / 对象缺失 |
+| `PUT /api/admin/media/{id}/lyrics/{trackId}/content` | **原始 TTML 字节流** | `200 {item}`（就地覆盖，`content_version` +1） | `400` 校验失败；`404` |
+
+歌词轨**多轨按独立 `id` 区分，不按语言**：同一媒资可挂多条，`label` 只作展示名。渲染由播放器侧完成（AMLL），服务端只负责存取与鉴权。
+
 ---
 
 ### 1.4 转码模板（ADR-0014；水印关联见 spec.md §10 / ADR-0018）
 
 | 端点 | 请求 | 成功响应 | 主要错误 |
 |---|---|---|---|
-| `GET /api/admin/templates` | — | `200 {total, items[]}`（`createdAt` 倒序）；模板 = `{id, name, description\|null, keep_original, encrypt, format:"HLS", params\|null, is_default, watermark_id\|null, created_at, updated_at}` | `500` |
+| `GET /api/admin/templates` | — | `200 {total, items[]}`（`createdAt` 倒序）；模板 = `{id, name, description\|null, kind:"VIDEO"\|"AUDIO", keep_original, encrypt, format:"HLS", params\|null, is_default, watermark_id\|null, created_at, updated_at}`（`kind` 见 ADR-0023） | `500` |
 | `POST /api/admin/templates` | `CreateTranscodeTemplateRequest` | `201 {item}` | `400` zod / 加密但非 HLS / `keep_original` 与 `watermark_id` 并存 / 图片水印未上传图；`404` 水印不存在；`409` 模板名已存在 |
 | `GET /api/admin/templates/{id}` | — | `200 {item}` | `404` |
 | `PATCH /api/admin/templates/{id}` | `UpdateTranscodeTemplateRequest`（partial，`watermark_id: null` = 解除关联） | `200 {item}` | `400` zod / 加密-格式非法 / 从「保持原视频」切回转码须同时给 `params` / 水印两层校验；`404`；`409` 重名 |
@@ -235,6 +250,10 @@ DELETE /api/admin/categories/cother00000000000000000    # 默认分类
 `resolutions`(1..10，`{mode:"fixed",width,height}` / `{mode:"adaptive",max_width?,max_height?}` /
 `{mode:"source"}` 保持原分辨率——2026-10-05 增：恒取源尺寸、不缩放，是否执行由帧率 / 码率维度判定，spec.md §5.4)。
 `keep_original=true`（只加密流程）时 `params` 落 `NULL`。
+
+**音频模板（`kind:"AUDIO"`，ADR-0023）** 的 `params` 是另一套 schema（`AudioTemplateParams`）：
+`{codec:"aac", bitrate_kbps:32..320, sample_rate?:8000..192000, channels?:1..8}`；无 `resolutions` / `fps` / `preset`，
+`keep_original` 恒 false、`watermark_id` 恒 null（纯音频无画面）。产物为单档 audio-only HLS。
 
 `watermark_id`（可选，spec.md §10.4）：关联一个水印模板，转码时由 Worker 烧录进每档画面；
 `keep_original=true` 时恒为 `null`（`-c copy` 不解码，无法叠加画面）。两层校验：
@@ -305,19 +324,20 @@ submit 时水印内容**现读现快照**进 `transcode_jobs.template_snapshot.w
 | `POST /api/admin/users` | `{username(^[a-zA-Z0-9._-]{3,32}$), password(≥8 且 ≤72 字节), display_name?≤64（缺省 / null / 空串 = 沿用用户名）, max_concurrent_sessions?(默认 0), concurrency_mode?(limit \| unlimited，默认 limit), distribution_policy?(缺省 null), status?(默认 ACTIVE)}` | `201 {item}` | `400`；`409` 用户名已存在 |
 | `GET /api/admin/users/{id}` | — | `200 {item}` | `404` |
 | `PATCH /api/admin/users/{id}` | `{display_name?, status?, max_concurrent_sessions?, concurrency_mode?, distribution_policy?}`（至少一字段；display_name 传 null / 空串 = 回退沿用用户名；distribution_policy 传 null = 恢复默认） | `200 {item, revoked_sessions}` | `400`；`404` |
-| `GET /api/admin/distribution-options` | — | `200 {categories:[{id,name,parent_id,is_system}], templates:[{id,name}]}`（只读，供策略表单选择） | `500` |
+| `GET /api/admin/distribution-options` | — | `200 {categories:[{id,name,parent_id,kind:"VIDEO"\|"AUDIO",is_system}], templates:[{id,name}]}`（只读，供策略表单选择） | `500` |
 | `DELETE /api/admin/users/{id}` | — | `200 {id, username, revoked_sessions}` | `404` |
 | `POST /api/admin/users/{id}/password` | `{password}`（≥8、≤72 字节） | `200 {id, username, revoked_sessions}`（bcrypt cost 12 + 同步吊销会话） | `400`；`404` |
 | `POST /api/admin/users/{id}/revoke-sessions` | — | `200 {id, username, revoked_sessions}`（分发端 ≤60s 收敛） | `404` |
 
 `max_concurrent_sessions = 0` 表示不限；`ACTIVE → DISABLED` 会立即吊销该用户全部未过期播放会话。
 
-> **分发策略（2026-11-26 实现，[delivery-policy.md](./delivery-policy.md) / ADR-0022）**：`Users` 含
-> `concurrency_mode`（`limit` \| `unlimited`）与 `distribution_policy`（可空 JSON：`{list_scope:{mode:"all"\|"categories"\|"none", category_ids[]}, template_ids:string[]\|null, subtitles:boolean}`）。
+> **分发策略（2026-11-26 实现，[delivery-policy.md](./delivery-policy.md) / ADR-0022；ADR-0025 增媒资类型与歌词）**：`Users` 含
+> `concurrency_mode`（`limit` \| `unlimited`）与 `distribution_policy`（可空 JSON：`{list_scope:{mode:"all"\|"categories"\|"media"\|"none", category_ids[], media_ids[]}, allow_list:boolean, template_ids:string[]\|null, subtitles:boolean, lyrics:boolean, media_types:("VIDEO"\|"AUDIO")[]}`）。
 > `POST` / `PATCH` 都接受这两个字段（新建即可配；PATCH 缺省 = 不修改，`null` = 恢复默认）；
-> `list_scope.mode=categories` 时 `category_ids` 不能为空（`400`）。`GET /api/admin/distribution-options` 提供分类树与模板清单。
-> 分发端逐层校验：列表过滤（越界不出现）、详情 / play 越界 `404`、产物 / 字幕被拒 `403`
-> （`template_not_allowed` / `subtitle_not_allowed`），清单 / 密钥 / `.vtt` 同样复核。
+> `list_scope.mode=categories` 时 `category_ids` 不能为空、`mode=media` 时 `media_ids` 不能为空（`400`）；`media_types` 至少一项。
+> **分发类型**：只选 `VIDEO` 的账号拿不到音频媒资（列表不出现、详情 / play / 清单 / 密钥 / 字幕 / 歌词一律 `404`），反之亦然。
+> 分发端逐层校验：列表按类型与范围过滤、详情 / play 越界 `404`、产物 / 字幕 / 歌词被拒 `403`
+> （`template_not_allowed` / `subtitle_not_allowed` / `lyrics_not_allowed`），清单 / 密钥 / `.vtt` / `.ttml` 同样复核。
 
 ---
 
@@ -404,9 +424,9 @@ JWT 为 ES256（P-256）compact JWS，header `{alg,typ,kid}`，claims `{iss,sub,
 
 统一鉴权：`Authorization: Bearer <JWT>`；缺失 / 格式错 / 验签失败 / 过期 → `401 unauthorized`「未登录或凭证无效」。
 
-**分发策略（ADR-0022）**：三个端点都按当前用户的 `users.distribution_policy` 判定（每次请求读用户行，改策略下一个请求生效）。
-列表只返回范围内的媒资，并剔除「范围内但没有任何允许产物」的项；`mode=none` 返回 `200` 空数组。
-详情 / `play` 对范围外媒资一律 `404`（不泄露存在性，海报 URL 一并拿不到）。
+**分发策略（ADR-0022 / ADR-0025）**：三个端点都按当前用户的 `users.distribution_policy` 判定（每次请求读用户行，改策略下一个请求生效）。
+列表先按 `media_types` 过滤，再按播放范围过滤，并剔除「范围内但没有任何允许产物」的项；`mode=none` 返回 `200` 空数组。
+详情 / `play` 对范围外或类型不允许的媒资一律 `404`（不泄露存在性，海报 URL 一并拿不到）。
 
 #### `GET /v1/media?limit=<n>`
 
@@ -420,6 +440,7 @@ JWT 为 ES256（P-256）compact JWS，header `{alg,typ,kid}`，claims `{iss,sub,
     {
       "id": "55395830",
       "title": "aXeTy1hCrd0A",
+      "media_type": "VIDEO",
       "duration_ms": 252011,
       "poster_url": "https://<cdn>/cover/55395830/poster.jpg?X-Amz-…",
       "custom": {
@@ -435,10 +456,10 @@ JWT 为 ES256（P-256）compact JWS，header `{alg,typ,kid}`，claims `{iss,sub,
 
 #### `GET /v1/media/{id}`
 
-`200` → `{id, title, status, playable, duration_ms, poster_url, probe, subtitles[], custom}`；
-`probe` 子字段 `{width, height, video_codec, audio_codec, bitrate_bps}`（未探测为 `null`）；
-`subtitles[]` = `{id, lang, label, is_default}`（仅 `READY`，不含 URL）；`404 not_found`「媒资不存在」；
-非 READY 仍返回详情（`playable: false`）。
+`200` → `{id, title, media_type, status, playable, duration_ms, poster_url, probe, subtitles[], lyrics[], custom}`；
+`probe` 子字段 `{width, height, video_codec, audio_codec, audio_profile, sample_rate, channels, channel_layout, bitrate_bps}`（未探测为 `null`）；
+`subtitles[]` = `{id, lang, source_format, label, is_default}`、`lyrics[]` = `{id, label, is_default}`（均仅 `READY`，不含 URL）；
+`404 not_found`「媒资不存在」；非 READY 仍返回详情（`playable: false`）。
 
 实测响应（dev，省略 `poster_url`）：
 
@@ -472,7 +493,7 @@ JWT 为 ES256（P-256）compact JWS，header `{alg,typ,kid}`，claims `{iss,sub,
 |---|---|
 | 鉴权 | JWT（见 2.1） |
 | 请求 body | **可选**（`Content-Length > 0` 才解析）：`{force_new?: bool, template_id?: string\|null}`；`template_id` 缺省/`null` = 自动选择，`""` = 显式请求旧布局产物（`proceed/{id}/`），非空必须是模板 cuid |
-| 成功 | `200 {sid, manifest_url, expires_at, template_id, subtitles[], templates[]}`；`sid` = `ps_` + 24 hex；`manifest_url` 已带 `typ=m` 签名 token 与 `tpl`；字幕 `url` 带 `typ=v` **共享 token**（不绑会话、exp 窗口对齐；同一枚 token 覆盖全部轨道并携带账号 `uid`，URL 另带 `?v=<content_version>`，ADR-0009 / ADR-0022）；`templates[]` 见下（spec.md §11.1）；字幕被策略关闭时仍返回轨道，`url` 为空字符串 |
+| 成功 | `200 {sid, manifest_url, expires_at, template_id, subtitles[], lyrics[], templates[]}`；`sid` = `ps_` + 24 hex；`manifest_url` 已带 `typ=m` 签名 token 与 `tpl`；字幕 `url` 带 `typ=v` **共享 token**、歌词 `url` 带 `typ=l` **共享 token**（均不绑会话、exp 窗口对齐；携带账号 `uid`，URL 另带 `?v=<content_version>`，ADR-0009 / 0022 / 0024）；`templates[]` 见下（spec.md §11.1）；字幕 / 歌词被策略关闭时仍返回轨道，`url` 为空字符串 |
 | 幂等 | 非 `force_new` 时先复用同用户同媒资的未过期未吊销会话 |
 | 并发上限 | `concurrency_mode=unlimited` 或 `max_concurrent_sessions=0` 时不检查；否则新建会话前比对进行中会话数，超限 → `409 session_limit` |
 | 失败 | `400` body 非法；`404` 媒资不存在 / 不在该用户列表范围内；`409 not_playable`（非 READY / 无任何可播放产物 / 指定模板无产物）；`403 template_not_allowed`（模板不在该用户白名单，含旧布局产物）；`409 session_limit`；`500`。**多套产物未指定 `template_id` 不再 409**（2026-10-13）：媒资级默认产物 → 全局默认模板 → `templates[]` 首项（spec.md §6.3） |
@@ -502,7 +523,8 @@ MF=$(curl -s -X POST $D/v1/media/<媒资id>/play -H "authorization: Bearer $TOKE
 {
   "sid": "ps_2f0c…", "manifest_url": "https://…/manifest/master.m3u8?t=…&tpl=cabc…",
   "expires_at": "2026-10-12T12:00:00Z", "template_id": "cabc…",
-  "subtitles": [{ "id": "cxyz…", "lang": "zh-CN", "label": "中文", "is_default": true, "url": "https://…/subtitles/cxyz….vtt?v=1&t=…" }],
+  "subtitles": [{ "id": "cxyz…", "lang": "zh-CN", "source_format": "VTT", "label": "中文", "is_default": true, "url": "https://…/subtitles/cxyz….vtt?v=1&t=…" }],
+  "lyrics": [{ "id": "clyr…", "label": "逐字歌词", "is_default": true, "url": "https://…/lyrics/clyr….ttml?v=1&t=…" }],
   "templates": [
     { "id": "cabc…", "name": "原画加密", "is_default": true },
     { "id": "cdef…", "name": "720p 加密", "is_default": false }
@@ -513,14 +535,14 @@ MF=$(curl -s -X POST $D/v1/media/<媒资id>/play -H "authorization: Bearer $TOKE
 ### 2.3 播放资源（URL 签名 token）
 
 签名 token：`b64url(JSON{ver,typ,mid,sid,exp,kid}) + "." + b64url(HMAC-SHA256)`，`ver=1`；
-`typ ∈ {m 清单, s 分片, k 密钥, v 字幕}`（v1 中分片走 S3 预签名直出，`typ=s` 已定义未使用）。
+`typ ∈ {m 清单, s 分片, k 密钥, v 字幕, l 歌词}`（v1 中分片走 S3 预签名直出，`typ=s` 已定义未使用）。
 `sid` 绑定播放会话（可吊销）；**字幕共享 token 省略 `sid`**（payload 字段整体缺失，不绑会话、
 exp 窗口对齐，ADR-0009 2026-11-13 修订）。
 传递：query `t` 优先，其次 header `X-Playback-Token`。
 
 **通用失败**：缺 token / 格式非法 / kid 未知 / 验签失败 / 过期 / `typ` 不符 / `mid` 不符 →
 `403 bad_token`；会话已过期或吊销 → `403 bad_token`「播放会话已过期或被吊销」；会话查询 DB 错误 → `500`；
-共享 token（sid 省略）用于非字幕资源 → `403 bad_token`「共享 token 仅限字幕资源」。
+共享 token（sid 省略）用于非字幕 / 歌词资源 → `403 bad_token`「共享 token 仅限字幕 / 歌词资源」。
 `tpl` 参数（清单路由）：空 = 旧布局；非空须匹配 `^c[a-z0-9]{20,}$`，否则 `400 bad_request`。
 
 | 端点 | 鉴权 | 响应 | 失败 |
@@ -529,6 +551,7 @@ exp 窗口对齐，ADR-0009 2026-11-13 修订）。
 | `GET /v1/media/{id}/manifest/*?t=<m>&tpl=<可选>` | token `m` | `200` 改写后子清单（通配段为子清单相对路径，如 `720p/index.m3u8`）；`EXT-X-KEY` URI → `/v1/media/{id}/key?t=<k token>`；**分片 URI → 对象存储预签名 GET 直出**（可经 `STORAGE_CDN_BASE_URL` 换 origin，字节不经分发端） | 路径白名单不符 → `404`（先于鉴权）；`404` 子清单不存在 |
 | `GET /v1/media/{id}/key?t=<k>` | token `k` | `200` **裸 16 字节 CEK**（`application/octet-stream`，`no-store`，`Content-Length: 16`）；kid / method / iv 不下发 | `404` 该媒资无密钥；`500` MK 缺版本 / 密钥不可用 |
 | `GET /v1/media/{id}/subtitles/{trackId}.vtt?v=<n>&t=<v>` | token `v` | `200` WebVTT 文本（`text/vtt; charset=utf-8`）；按 DB 行内 `storage_key` 取对象；缓存策略按 token 形态：共享 token → `public, max-age=<N>`（默认 600），会话 token → `no-store`；`?v=` 必须等于当前 `content_version` | `trackId` 形状不符 → `404`（先于鉴权）；未就绪/已删除 → `404`；共享 token 缺 `?v=` 或版本不符 → `403 bad_token` |
+| `GET /v1/media/{id}/lyrics/{trackId}.ttml?v=<n>&t=<l>`（ADR-0024） | token `l` | `200` TTML 原文（`application/ttml+xml; charset=utf-8`）；按 `storage_key` 取对象；缓存策略同字幕；`?v=` 必须等于当前 `content_version` | 形状不符 → `404`；未就绪/已删除 → `404`；策略关闭 → `403 lyrics_not_allowed`；共享 token 缺 `?v=` 或版本不符 → `403 bad_token` |
 
 ```bash
 ffprobe "$MF" && ffmpeg -i "$MF" -c copy /tmp/out.mp4     # 真播放器视角（自动取密钥 + 本地解密）
@@ -559,6 +582,7 @@ ffprobe "$MF" && ffmpeg -i "$MF" -c copy /tmp/out.mp4     # 真播放器视角�
 `media.upload` · `media.rename` · `media.metadata_update` 🆕 · `media.metadata_generate` · `media.delete` ·
 `media.cover_upload` · `media.transcode_submit` · `media.product_delete` ·
 `subtitle.create` · `subtitle.update` · `subtitle.delete` ·
+`lyrics.create` · `lyrics.update` · `lyrics.replace` · `lyrics.delete` ·
 `category.create` 🆕 · `category.update` 🆕 · `category.delete` 🆕 ·
 `template.create` · `template.update` · `template.delete` ·
 `watermark.create` 🆕 · `watermark.update` 🆕 · `watermark.image_upload` 🆕 · `watermark.delete` 🆕 ·

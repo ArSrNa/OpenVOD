@@ -113,3 +113,4 @@ bun scripts/dev.ts --env-file .env.trial status             # 四行 running（w
 | 分发端 login 返回 503 未配置 JWT 签名密钥 | 先确认 `/setup` 已走完（向导会自动生成签名密钥）；若跳过向导，跑 `bun apps/admin/scripts/bootstrap-playback.ts <用户> <密码≥8位>` 补生成 |
 | player 打开提示「未配置预览播放账号」（501） | 在 `.env.trial` 配置 `PLAYER_PREVIEW_USERNAME` / `PLAYER_PREVIEW_PASSWORD`（或复用 `DELIVERY_PREVIEW_*`），账号用上述 `bootstrap-playback.ts` 创建，再重启 player |
 | player 列表加载失败 / 播放一直转圈 | ①业务 API / 清单 / 密钥 / 字幕经 `/api/delivery` **同源代理**（spec.md §11.9）：先确认分发端在跑（`curl http://127.0.0.1:9000/healthz`）且 player 服务端能访问 `DELIVERY_BASE_URL`（浏览器无需直连分发端，也不再需要 `DELIVERY_CORS_ORIGINS`）；②分片仍由浏览器直连对象存储——RustFS 对象桶 CORS 放行 player 源站，且该端点对浏览器可达（CNB 预览需在 PORTS 面板暴露 `INFRA_S3_PORT`） |
+| player 报「加载媒资列表失败（internal）」且后端是 404 HTML | `DELIVERY_BASE_URL` 指到了管理端：CNB 工作区常把 `ADMIN_PORT` 改成 9000、`DELIVERY_LISTEN` 改成 `:9001`，而 player 写死兜底 9000。显式设置 `DELIVERY_BASE_URL="http://localhost:9001"` 并重启 player；未显式配置时现在会跟随 `DELIVERY_LISTEN` 推导 |

@@ -15,6 +15,7 @@ import { DEFAULTS, STORAGE_PARTITIONS } from "@openvod/shared";
 import type { StorageAdapter } from "@openvod/storage";
 import {
   buildMasterPlaylist,
+  compileAudioVariant,
   compileKeepOriginal,
   compileSourceMatched,
   compileTemplate,
@@ -161,7 +162,18 @@ function buildPlans(
   let plans: VariantPlan[];
   let sourceFallback = false;
 
-  if (snapshot.keep_original) {
+  if (snapshot.kind === "AUDIO") {
+    // 音频-only HLS（ADR-0023）：单档 AAC，无分辨率 / 水印 / keep_original
+    plans = [
+      compileAudioVariant({
+        rawParams: snapshot.params,
+        input: opts.input,
+        outDir: `${opts.outRoot}/audio`,
+        keyInfoPath: opts.keyInfoPath,
+        hlsTimeSec: opts.hlsTimeSec,
+      }),
+    ];
+  } else if (snapshot.keep_original) {
     plans = [
       {
         name: source.height > 0 ? `${source.height}p` : "source",
@@ -369,6 +381,7 @@ export async function executeClaimedJob(
     const probe = await ffprobeJSON(input, undefined, cancelSignal.signal);
     throwIfCancelled();
     const summary = summarizeProbe(probe);
+    const { snapshot } = parseSnapshot(job.templateSnapshot);
     const source: SourceInfo = {
       width: summary.video?.width ?? 0,
       height: summary.video?.height ?? 0,
@@ -376,18 +389,24 @@ export async function executeClaimedJob(
       // 码率维度判定用：优先视频轨码率，缺失回退容器总码率（intent 规则 1 三维度判定）
       bitrateBps: summary.video?.bitrate ?? summary.bitrate ?? null,
     };
-    if (!source.width || !source.height) {
+    if (snapshot.kind === "AUDIO") {
+      // 音频-only（ADR-0023）：只要求至少一条音频流，无宽高
+      if (!summary.audio.length) {
+        throw new JobExecutionError("探测失败：未取得音频流（可能不是有效音频文件）");
+      }
+    } else if (!source.width || !source.height) {
       throw new JobExecutionError("探测失败：未能取得视频分辨率（可能不是有效视频文件）");
     }
     await deps.mediaStore.saveProbe(media.id, summary, summary.durationMs);
-    const { snapshot } = parseSnapshot(job.templateSnapshot);
     // 产物目录 = 模板 ID（spec.md §1.3）；快照优先，兼容只写了 templateId 的旧任务
     const templateId = snapshot.template_id || job.templateId;
     if (!templateId) {
       throw new JobExecutionError("任务缺少模板 ID（快照与任务记录都没有），无法确定产物目录 proceed/{id}/{模板id}/");
     }
     emitLog(
-      `任务 ${job.id}：源 ${source.width}×${source.height}${source.fps ? `@${source.fps}` : ""}，模板「${snapshot.name}」（${templateId}）`,
+      snapshot.kind === "AUDIO"
+        ? `任务 ${job.id}：音频源「${summary.audio[0]?.codec ?? "unknown"}」，模板「${snapshot.name}」（${templateId}）`
+        : `任务 ${job.id}：源 ${source.width}×${source.height}${source.fps ? `@${source.fps}` : ""}，模板「${snapshot.name}」（${templateId}）`,
     );
 
     // 2) 拉取源片到任务临时目录（spec.md §5.1「拉取源片」阶段，2026-10-17）
@@ -475,7 +494,10 @@ export async function executeClaimedJob(
     // 6) 生成主清单并上传（先写盘再整体上传）；取消则一个对象都不传，旧产物保持原样
     throwIfCancelled();
     await deps.jobStore.setStatus(job.id, "PACKAGING", { progress: null });
-    await writeFile(join(outRoot, "master.m3u8"), buildMasterPlaylist(entries, { mediaId: media.id }));
+    await writeFile(
+      join(outRoot, "master.m3u8"),
+      buildMasterPlaylist(entries, { mediaId: media.id, audioOnly: snapshot.kind === "AUDIO" }),
+    );
     const prefix = `${STORAGE_PARTITIONS.proceed}/${media.id}/${templateId}`;
     const { keys, count } = await uploadTree(deps.storage, outRoot, prefix, cancelSignal.signal);
     if (!count) throw new JobExecutionError("产物上传为空（疑似转码未产出任何文件）");

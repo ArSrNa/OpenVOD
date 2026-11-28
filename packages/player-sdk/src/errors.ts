@@ -28,6 +28,8 @@ export const ERROR_HINTS: Record<DeliveryErrorCode, string> = {
     "该账号无权播放这套转码产物（分发策略限制）：从 handle.templates 换一套允许的；不触发自动重签。",
   subtitle_not_allowed:
     "该账号无字幕权限（分发策略关闭字幕）：handle.subtitles 已按空 url 过滤，正常不会走到这里。",
+  lyrics_not_allowed:
+    "该账号无歌词权限（分发策略关闭歌词）：handle.lyrics 已按空 url 过滤，正常不会走到这里。",
   rate_limited: "请求过于频繁：退避后重试（v1 分发端未启用限频，保留码）。",
   not_implemented: "该端点未实现 / 未配置：检查分发端版本与管理端预览账号等配置。",
   internal:

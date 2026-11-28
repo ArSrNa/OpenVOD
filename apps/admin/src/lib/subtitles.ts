@@ -26,6 +26,7 @@ function mapRow(r: any): SubtitleRow {
     id: r.id,
     mediaId: r.mediaId,
     lang: r.lang,
+    sourceFormat: (r.sourceFormat ?? "VTT").toLowerCase(),
     label: r.label,
     isDefault: r.isDefault,
     status: r.status,
@@ -76,6 +77,7 @@ export const defaultSubtitleDeps: SubtitleDeps = {
             id: data.id,
             mediaId: data.mediaId,
             lang: data.lang,
+            sourceFormat: data.sourceFormat.toUpperCase(),
             label: data.label,
             isDefault: data.isDefault,
             status: "READY", // v1 上传同步校验：校验通过即就绪（spec.md §7.1）

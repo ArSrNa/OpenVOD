@@ -8,6 +8,8 @@ export interface CategoryNode {
   name: string;
   parentId: string | null;
   sortOrder: number;
+  /** 归属类型（ADR-0025）；可选以保持旧调用方兼容 */
+  kind?: "VIDEO" | "AUDIO";
 }
 
 /** 树节点：在扁平节点上补路径 / 深度 / 子节点 */

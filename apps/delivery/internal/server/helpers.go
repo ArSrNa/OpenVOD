@@ -49,7 +49,11 @@ type probeVideoSummary struct {
 }
 
 type probeAudioSummary struct {
-	Codec *string `json:"codec"`
+	Codec        *string `json:"codec"`
+	Profile      *string `json:"profile"`
+	SampleRate   *int64  `json:"sampleRate"`
+	Channels     *int64  `json:"channels"`
+	ChannelLayout *string `json:"channelLayout"`
 }
 
 type probeSummaryJSON struct {
@@ -74,6 +78,10 @@ func parseProbe(raw sql.NullString) *contracts.Probe {
 	}
 	if len(s.Audio) > 0 {
 		p.AudioCodec = s.Audio[0].Codec
+		p.AudioProfile = s.Audio[0].Profile
+		p.SampleRate = s.Audio[0].SampleRate
+		p.Channels = s.Audio[0].Channels
+		p.ChannelLayout = s.Audio[0].ChannelLayout
 	}
 	return p
 }

@@ -9,6 +9,7 @@ import { ProCard } from "@ant-design/pro-components";
 import {
   App,
   Button,
+  Segmented,
   Empty,
   Form,
   Input,
@@ -25,7 +26,7 @@ import {
   Typography,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTableBodyHeight } from "./tableScroll";
 import Link from "next/link";
 
@@ -41,7 +42,7 @@ interface Resolution {
 }
 
 interface TemplateParams {
-  codec: "libx264" | "libx265";
+  codec: "libx264" | "libx265" | "aac";
   bitrate_kbps?: number;
   crf?: number;
   fps?: number;
@@ -54,6 +55,7 @@ interface TemplateItem {
   id: string;
   name: string;
   description: string | null;
+  kind: "VIDEO" | "AUDIO";
   keep_original: boolean;
   encrypt: boolean;
   format: "HLS";
@@ -63,6 +65,9 @@ interface TemplateItem {
   created_at: string;
   updated_at: string;
 }
+
+/** 列表类型筛选：全部 / 视频 / 音频 */
+type KindFilter = "ALL" | "VIDEO" | "AUDIO";
 
 /** 水印模板下拉的最小形状（对应 contracts WatermarkTemplateDTO 只需这几项） */
 interface WatermarkOption {
@@ -75,6 +80,7 @@ interface WatermarkOption {
 // ---- 弹窗表单值（params 拆平便于编辑；提交时再组装） ----
 
 interface TemplateFormValues {
+  kind: "VIDEO" | "AUDIO";
   name: string;
   description?: string;
   keep_original: boolean;
@@ -87,6 +93,9 @@ interface TemplateFormValues {
   preset?: string;
   audio_bitrate_kbps?: number;
   resolutions?: Resolution[];
+  /** 音频模板专属（ADR-0023） */
+  sample_rate?: number;
+  channels?: number;
   is_default: boolean;
   /** 关联水印模板 ID；undefined = 不变（PATCH），null = 解除关联 */
   watermark_id?: string | null;
@@ -120,6 +129,14 @@ function resolutionSummary(r: Resolution): string {
 }
 
 function paramsSummary(p: TemplateParams): string[] {
+  // 音频模板 params（ADR-0023）：codec=aac + 码率 + 可选采样率 / 声道，无分辨率
+  if (p.codec === "aac") {
+    const audio = p as unknown as { bitrate_kbps: number; sample_rate?: number; channels?: number };
+    const lines = [`AAC · ${audio.bitrate_kbps} kbps`];
+    if (audio.sample_rate != null) lines.push(`采样率 ${audio.sample_rate} Hz`);
+    if (audio.channels != null) lines.push(`声道 ${audio.channels}`);
+    return lines;
+  }
   const rate = p.crf != null ? `CRF ${p.crf}` : `${p.bitrate_kbps} kbps`;
   const lines = [
     `${p.codec} · ${rate}`,
@@ -152,6 +169,7 @@ export function TemplatesManager() {
   const bodyHeight = useTableBodyHeight(tableRef);
   const [form] = Form.useForm<TemplateFormValues>();
   const [items, setItems] = useState<TemplateItem[]>([]);
+  const [kindFilter, setKindFilter] = useState<KindFilter>("ALL");
   const [watermarks, setWatermarks] = useState<WatermarkOption[]>([]);
   const [loading, setLoading] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
@@ -160,6 +178,12 @@ export function TemplatesManager() {
 
   const keepOriginal = Form.useWatch("keep_original", form);
   const bitrateMode = Form.useWatch("bitrate_mode", form);
+  const formKind = Form.useWatch("kind", form);
+
+  const filteredItems = useMemo(
+    () => (kindFilter === "ALL" ? items : items.filter((i) => i.kind === kindFilter)),
+    [items, kindFilter],
+  );
 
   const reload = useCallback(async () => {
     setLoading(true);
@@ -200,6 +224,7 @@ export function TemplatesManager() {
   const openCreate = () => {
     setEditing(null);
     form.setFieldsValue({
+      kind: kindFilter === "ALL" ? "VIDEO" : kindFilter,
       name: "",
       description: "",
       keep_original: false,
@@ -222,17 +247,21 @@ export function TemplatesManager() {
     setEditing(item);
     const p = item.params;
     form.setFieldsValue({
+      kind: item.kind,
       name: item.name,
       description: item.description ?? "",
       keep_original: item.keep_original,
       encrypt: item.encrypt,
-      codec: p?.codec ?? "libx264",
+      // 音频模板的编码器固定 aac（表单里不出现），回填视频默认值占位
+      codec: p && p.codec !== "aac" ? p.codec : "libx264",
       bitrate_mode: p?.crf != null ? "crf" : "bitrate",
       bitrate_kbps: p?.bitrate_kbps,
       crf: p?.crf,
       fps: p?.fps,
       preset: p?.preset,
       audio_bitrate_kbps: p?.audio_bitrate_kbps ?? 128,
+      sample_rate: item.kind === "AUDIO" ? (p as { sample_rate?: number } | null)?.sample_rate : undefined,
+      channels: item.kind === "AUDIO" ? (p as { channels?: number } | null)?.channels : undefined,
       resolutions: p?.resolutions ?? [{ mode: "adaptive", max_width: 1920 }],
       is_default: item.is_default,
       watermark_id: item.watermark_id,
@@ -247,14 +276,22 @@ export function TemplatesManager() {
       const payload: Record<string, unknown> = {
         name: values.name.trim(),
         description: values.description?.trim() || undefined,
-        keep_original: values.keep_original,
+        kind: values.kind,
+        keep_original: values.kind === "AUDIO" ? false : values.keep_original,
         encrypt: values.encrypt,
         format: "HLS",
         is_default: values.is_default,
         // keep_original 不重编码，水印关联必须显式清空（否则服务端 400：不可携带水印）
-        watermark_id: values.keep_original ? null : (values.watermark_id ?? null),
+        watermark_id: values.kind === "AUDIO" || values.keep_original ? null : (values.watermark_id ?? null),
       };
-      if (!values.keep_original) {
+      if (values.kind === "AUDIO") {
+        payload.params = {
+          codec: "aac",
+          bitrate_kbps: values.audio_bitrate_kbps ?? 128,
+          ...(values.sample_rate != null ? { sample_rate: values.sample_rate } : {}),
+          ...(values.channels != null ? { channels: values.channels } : {}),
+        };
+      } else if (!values.keep_original) {
         const raw = (values.resolutions ?? []).filter((r) => r != null);
         for (const r of raw) {
           if (r.mode === "fixed" && (r.width == null || r.height == null)) {
@@ -319,6 +356,14 @@ export function TemplatesManager() {
 
   // 列宽合计 = 横向滚动阈值：窄屏下横向滚动，各列保持设定宽度不被挤成竖排（spec.md §3.0）
   const columns: ColumnsType<TemplateItem> = [
+    {
+      title: "类型",
+      dataIndex: "kind",
+      width: 80,
+      render: (kind: string) => (
+        <Tag color={kind === "AUDIO" ? "gold" : "blue"}>{kind === "AUDIO" ? "音频" : "视频"}</Tag>
+      ),
+    },
     {
       title: "模板名",
       dataIndex: "name",
@@ -412,7 +457,16 @@ export function TemplatesManager() {
 
   return (
     <ProCard bordered={false}>
-      <Space style={{ marginBottom: 16 }}>
+      <Space style={{ marginBottom: 16 }} wrap>
+        <Segmented
+          value={kindFilter}
+          options={[
+            { label: "全部", value: "ALL" },
+            { label: "视频", value: "VIDEO" },
+            { label: "音频", value: "AUDIO" },
+          ]}
+          onChange={(v) => setKindFilter(v as KindFilter)}
+        />
         <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
           新建模板
         </Button>
@@ -424,12 +478,20 @@ export function TemplatesManager() {
         <Table<TemplateItem>
           rowKey="id"
           columns={columns}
-          dataSource={items}
+          dataSource={filteredItems}
           loading={loading}
           pagination={{ pageSize: 20, showTotal: (t) => `共 ${t} 个模板` }}
           size="middle"
           scroll={{ x: 1440, y: bodyHeight }}
-          locale={{ emptyText: <Empty description="暂无模板，点击「新建模板」创建" /> }}
+          locale={{
+            emptyText: (
+              <Empty
+                description={
+                  kindFilter === "ALL" ? "暂无模板，点击「新建模板」创建" : "暂无该类型模板"
+                }
+              />
+            ),
+          }}
         />
       </div>
 
@@ -444,6 +506,14 @@ export function TemplatesManager() {
         okText={editing ? "保存" : "创建"}
       >
         <Form<TemplateFormValues> form={form} layout="vertical" style={{ marginTop: 8 }}>
+          <Form.Item name="kind" label="适用媒资类型" extra="决定该模板用于视频还是音频转码">
+            <Segmented
+              options={[
+                { label: "视频", value: "VIDEO" },
+                { label: "音频", value: "AUDIO" },
+              ]}
+            />
+          </Form.Item>
           <Space size="middle" style={{ display: "flex" }} align="start">
             <Form.Item
               name="name"
@@ -462,14 +532,16 @@ export function TemplatesManager() {
           </Space>
 
           <Space size="middle" wrap>
-            <Form.Item
-              name="keep_original"
-              label="保持原视频配置"
-              valuePropName="checked"
-              tooltip="不重编码，仅封装为 HLS + 可选加密（只加密流程）"
-            >
-              <Switch />
-            </Form.Item>
+            {formKind === "VIDEO" && (
+              <Form.Item
+                name="keep_original"
+                label="保持原视频配置"
+                valuePropName="checked"
+                tooltip="不重编码，仅封装为 HLS + 可选加密（只加密流程）"
+              >
+                <Switch />
+              </Form.Item>
+            )}
             <Form.Item
               name="encrypt"
               label="加密（AES-128）"
@@ -486,7 +558,30 @@ export function TemplatesManager() {
             </Form.Item>
           </Space>
 
-          {!keepOriginal && (
+          {formKind === "AUDIO" && (
+            <>
+              <Typography.Title level={5} style={{ marginTop: 8 }}>
+                音频参数
+              </Typography.Title>
+              <Space size="middle" wrap>
+                <Form.Item
+                  name="audio_bitrate_kbps"
+                  label="码率 (kbps)"
+                  rules={[{ required: true, message: "请输入码率" }]}
+                >
+                  <InputNumber min={32} max={320} precision={0} style={{ width: 120 }} />
+                </Form.Item>
+                <Form.Item name="sample_rate" label="采样率 (Hz)" tooltip="留空保持源采样率">
+                  <InputNumber min={8000} max={192000} precision={0} placeholder="保持源" style={{ width: 140 }} />
+                </Form.Item>
+                <Form.Item name="channels" label="声道数" tooltip="留空保持源声道数">
+                  <InputNumber min={1} max={8} precision={0} placeholder="保持源" style={{ width: 110 }} />
+                </Form.Item>
+              </Space>
+            </>
+          )}
+
+          {formKind === "VIDEO" && !keepOriginal && (
             <>
               <Form.Item
                 name="watermark_id"
@@ -586,7 +681,7 @@ export function TemplatesManager() {
               </Form.List>
             </>
           )}
-          {keepOriginal && (
+          {formKind === "VIDEO" && keepOriginal && (
             <Typography.Paragraph type="secondary" style={{ marginTop: 8 }}>
               「保持原视频配置」不重编码：源视频直接封装为 HLS 并按上方开关决定是否加密，
               无需配置编码 / 码率 / 分辨率参数；因不重编码，**不能关联水印**（烧录必须重新编码画面）。

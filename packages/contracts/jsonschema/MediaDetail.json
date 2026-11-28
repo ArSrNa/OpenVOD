@@ -8,6 +8,13 @@
     "title": {
       "type": "string"
     },
+    "media_type": {
+      "type": "string",
+      "enum": [
+        "VIDEO",
+        "AUDIO"
+      ]
+    },
     "poster_url": {
       "type": [
         "string",
@@ -84,6 +91,42 @@
                 "null"
               ]
             },
+            "audio_profile": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sample_rate": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "channels": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "channel_layout": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "bitrate_bps": {
               "anyOf": [
                 {
@@ -102,6 +145,10 @@
             "height",
             "video_codec",
             "audio_codec",
+            "audio_profile",
+            "sample_rate",
+            "channels",
+            "channel_layout",
             "bitrate_bps"
           ]
         },
@@ -121,6 +168,14 @@
           "lang": {
             "type": "string"
           },
+          "source_format": {
+            "type": "string",
+            "enum": [
+              "VTT",
+              "SRT",
+              "LRC"
+            ]
+          },
           "label": {
             "type": "string"
           },
@@ -131,6 +186,29 @@
         "required": [
           "id",
           "lang",
+          "source_format",
+          "label",
+          "is_default"
+        ]
+      }
+    },
+    "lyrics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "is_default": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
           "label",
           "is_default"
         ]
@@ -143,12 +221,14 @@
   "required": [
     "id",
     "title",
+    "media_type",
     "poster_url",
     "duration_ms",
     "custom",
     "status",
     "probe",
     "subtitles",
+    "lyrics",
     "playable"
   ],
   "$id": "MediaDetail.json",

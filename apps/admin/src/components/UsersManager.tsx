@@ -57,6 +57,8 @@ interface UserDistributionPolicy {
   allow_list?: boolean;
   template_ids?: string[] | null;
   subtitles?: boolean;
+  lyrics?: boolean;
+  media_types?: ("VIDEO" | "AUDIO")[];
 }
 
 interface UserItem {
@@ -95,10 +97,13 @@ interface PolicyFormValues {
   allow_list: boolean;
   template_ids?: string[];
   subtitles: boolean;
+  lyrics: boolean;
+  media_types: ("VIDEO" | "AUDIO")[];
 }
 
 interface CategoryOption {
   id: string;
+  kind: "VIDEO" | "AUDIO";
   name: string;
   parent_id: string | null;
   is_system: boolean;
@@ -200,6 +205,7 @@ export function UsersManager() {
   const [mediaPickerOpen, setMediaPickerOpen] = useState(false);
   const [mediaPickerSelected, setMediaPickerSelected] = useState<string[]>([]);
   const listMode = Form.useWatch("list_mode", policyForm);
+  const selectedMediaTypes = Form.useWatch("media_types", policyForm);
   const selectedMediaIds = Form.useWatch("media_ids", policyForm);
   const concurrencyMode = Form.useWatch("concurrency_mode", form);
 
@@ -250,7 +256,10 @@ export function UsersManager() {
     };
   }, [message]);
 
-  const categoryTree = useMemo(() => buildCategoryTree(options.categories), [options.categories]);
+  const categoryTree = useMemo(() => {
+    const types = selectedMediaTypes?.length ? selectedMediaTypes : (["VIDEO", "AUDIO"] as const);
+    return buildCategoryTree(options.categories.filter((c) => types.includes(c.kind)));
+  }, [options.categories, selectedMediaTypes]);
   const templateOptions = useMemo(
     () => options.templates.map((t) => ({ value: t.id, label: t.name })),
     [options.templates],
@@ -340,6 +349,8 @@ export function UsersManager() {
       allow_list: policy?.allow_list !== false,
       template_ids: policy?.template_ids ?? [],
       subtitles: policy?.subtitles !== false,
+      lyrics: policy?.lyrics !== false,
+      media_types: policy?.media_types?.length ? policy.media_types : ["VIDEO", "AUDIO"],
     });
     setPolicyOpen(true);
   };
@@ -373,6 +384,8 @@ export function UsersManager() {
         allow_list: values.allow_list,
         template_ids: values.template_ids?.length ? values.template_ids : null,
         subtitles: values.subtitles,
+        lyrics: values.lyrics,
+        media_types: values.media_types,
       };
       const res = await fetch(`/api/admin/users/${policyTarget.id}`, {
         method: "PATCH",
@@ -579,6 +592,9 @@ export function UsersManager() {
         if (policy?.template_ids?.length) tags.push(`${policy.template_ids.length} 个模板`);
         else tags.push("全部模板");
         if (policy?.subtitles === false) tags.push("无字幕");
+        if (policy?.lyrics === false) tags.push("无歌词");
+        const types = policy?.media_types;
+        if (types?.length === 1) tags.push(types[0] === "AUDIO" ? "仅音频" : "仅视频");
         return (
           <Space size={4} wrap>
             {tags.map((t) => (
@@ -896,6 +912,22 @@ export function UsersManager() {
       >
         <Form<PolicyFormValues> form={policyForm} layout="vertical" style={{ marginTop: 8 }}>
           <Form.Item
+            name="media_types"
+            label="分发类型"
+            rules={[{ required: true, message: "至少选择一种媒资类型" }]}
+            tooltip="只选视频时该用户无法获取音频媒资，反之亦然"
+          >
+            <Select
+              mode="multiple"
+              options={[
+                { value: "VIDEO", label: "视频" },
+                { value: "AUDIO", label: "音频" },
+              ]}
+              placeholder="视频 / 音频"
+            />
+          </Form.Item>
+
+          <Form.Item
             name="list_mode"
             label="允许播放范围"
             tooltip="选择分类时包含该分类及其全部子分类"
@@ -969,6 +1001,15 @@ export function UsersManager() {
             label="允许查看字幕"
             valuePropName="checked"
             tooltip="关闭后用户无法访问字幕"
+          >
+            <Switch />
+          </Form.Item>
+
+          <Form.Item
+            name="lyrics"
+            label="允许查看歌词"
+            valuePropName="checked"
+            tooltip="关闭后用户无法访问 TTML 歌词"
           >
             <Switch />
           </Form.Item>

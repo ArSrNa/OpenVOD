@@ -111,6 +111,7 @@ export interface PlayBodyOptions {
   expiresAt?: string;
   templateId?: string;
   subtitles?: unknown[];
+  lyrics?: unknown[];
   templates?: unknown[];
 }
 
@@ -121,6 +122,7 @@ export function playBody(options: PlayBodyOptions = {}): Record<string, unknown>
     expires_at: options.expiresAt ?? isoFromSec(1_800_000_000 + 3600),
     template_id: options.templateId ?? "ctemplate00000000000001",
     subtitles: options.subtitles ?? [],
+    lyrics: options.lyrics ?? [],
     templates: options.templates ?? [{ id: "ctemplate00000000000001", name: "原画加密", is_default: true }],
   };
 }

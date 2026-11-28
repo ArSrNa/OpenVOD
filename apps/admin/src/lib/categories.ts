@@ -30,6 +30,7 @@ export type MediaCategoryDto = z.infer<typeof MediaCategoryDTO>;
 
 /** 分类行（DB 最小投影 + 展示字段） */
 interface CategoryRow extends CategoryNode {
+  kind: "VIDEO" | "AUDIO";
   description: string | null;
   /** 系统内置（默认分类「其他」）：不可删除 */
   isSystem: boolean;
@@ -53,6 +54,7 @@ function isRecordNotFound(e: unknown): boolean {
 
 const CATEGORY_SELECT = {
   id: true,
+  kind: true,
   name: true,
   description: true,
   parentId: true,
@@ -76,7 +78,7 @@ async function findRow(id: string): Promise<CategoryRow | null> {
  * 直属媒资数（categoryId → 计数）。
  * **未设置分类（`category_id IS NULL`，历史数据）的媒资计入默认分类「其他」**（spec.md §8.1 修订）。
  */
-async function loadDirectCounts(defaultCategoryId: string | null): Promise<Map<string, number>> {
+async function loadDirectCounts(defaultCategoryIds: readonly string[]): Promise<Map<string, number>> {
   const [grouped, unassigned] = await Promise.all([
     db.media.groupBy({ by: ["categoryId"], _count: { _all: true } }) as Promise<
       Array<{ categoryId: string | null; _count: { _all: number } }>
@@ -87,8 +89,10 @@ async function loadDirectCounts(defaultCategoryId: string | null): Promise<Map<s
   for (const g of grouped) {
     if (g.categoryId) counts.set(g.categoryId, g._count._all);
   }
-  if (defaultCategoryId && unassigned > 0) {
-    counts.set(defaultCategoryId, (counts.get(defaultCategoryId) ?? 0) + unassigned);
+  if (defaultCategoryIds.length && unassigned > 0) {
+    for (const id of defaultCategoryIds) {
+      counts.set(id, (counts.get(id) ?? 0) + unassigned);
+    }
   }
   return counts;
 }
@@ -97,6 +101,7 @@ function toDto(row: CategoryRow, nodes: CategoryRow[], direct: Map<string, numbe
   const subtree = collectSubtreeIds(nodes, row.id);
   return {
     id: row.id,
+    kind: row.kind ?? "VIDEO",
     name: row.name,
     description: row.description,
     parent_id: row.parentId,
@@ -114,9 +119,10 @@ async function assertSiblingNameFree(
   parentId: string | null,
   name: string,
   excludeId: string | null,
+  kind: "VIDEO" | "AUDIO" = "VIDEO",
 ): Promise<void> {
   const sibling = await db.mediaCategory.findFirst({
-    where: { parentId, name, ...(excludeId ? { NOT: { id: excludeId } } : {}) },
+    where: { parentId, name, kind, ...(excludeId ? { NOT: { id: excludeId } } : {}) },
     select: { id: true },
   });
   if (sibling) {
@@ -130,14 +136,17 @@ async function assertSiblingNameFree(
 
 // ---- 列表（扁平 + 直属 / 含子孙媒资计数；层级由 parent_id 表达，客户端组树） ----
 
-export async function listCategories(): Promise<{ total: number; items: MediaCategoryDto[] }> {
-  // 默认分类「其他」恒在（幂等确保；SQLite 开发库 / 历史库靠这里补齐）
-  const defaultCategory = await ensureDefaultCategory();
-  const [rows, direct] = await Promise.all([
+export async function listCategories(kind?: "VIDEO" | "AUDIO"): Promise<{ total: number; items: MediaCategoryDto[] }> {
+  // 默认分类「其他」恒在（幂等确保；SQLite 开发库 / 历史库靠这里补齐），每种类型各一条
+  const [videoDefault, audioDefault, allRows] = await Promise.all([
+    ensureDefaultCategory("VIDEO"),
+    ensureDefaultCategory("AUDIO"),
     loadRows(),
-    loadDirectCounts(defaultCategory?.id ?? null),
   ]);
-  return { total: rows.length, items: rows.map((row) => toDto(row, rows, direct)) };
+  const rows = kind ? allRows.filter((r) => (r.kind ?? "VIDEO") === kind) : allRows;
+  const defaultIds = [videoDefault?.id, audioDefault?.id].filter(Boolean) as string[];
+  const [direct] = await Promise.all([loadDirectCounts(defaultIds)]);
+  return { total: rows.length, items: rows.map((row) => toDto(row, allRows, direct)) };
 }
 
 // ---- 创建 ----
@@ -146,18 +155,24 @@ export async function createCategory(body: unknown): Promise<MediaCategoryDto> {
   const parsed = CreateMediaCategoryRequest.safeParse(body);
   if (!parsed.success) throw new MediaError("bad_request", firstIssue(parsed.error), 400);
   const input = parsed.data;
+  const kind = input.kind;
   const parentId = input.parent_id ?? null;
-  if (parentId && !(await findRow(parentId))) {
-    throw new MediaError("not_found", `上级分类不存在：${parentId}`, 404);
+  if (parentId) {
+    const parent = await findRow(parentId);
+    if (!parent) throw new MediaError("not_found", `上级分类不存在：${parentId}`, 404);
+    if (parent.kind !== kind) {
+      throw new MediaError("bad_request", "上级分类与子分类的媒资类型必须一致", 400);
+    }
   }
-  // 先确保默认分类存在，避免顶级重名（「其他」）绕过校验
-  await ensureDefaultCategory();
-  await assertSiblingNameFree(parentId, input.name, null);
+  // 先确保对应类型的默认分类存在，避免顶级重名（「其他」）绕过校验
+  await ensureDefaultCategory(kind);
+  await assertSiblingNameFree(parentId, input.name, null, kind);
 
   let created: { id: string };
   try {
     created = await db.mediaCategory.create({
       data: {
+        kind,
         name: input.name,
         description: input.description ?? null,
         parentId,
@@ -193,14 +208,19 @@ export async function updateCategory(id: string, body: unknown): Promise<UpdateC
   const current = await findRow(id);
   if (!current) throw new MediaError("not_found", `分类不存在：${id}`, 404);
   const rows = await loadRows();
+  if (input.kind !== undefined && input.kind !== current.kind) {
+    throw new MediaError("bad_request", "分类的媒资类型不可修改", 400);
+  }
 
   const nextParentId = input.parent_id !== undefined ? input.parent_id : current.parentId;
   if (nextParentId) {
     if (nextParentId === id) {
       throw new MediaError("bad_request", "不能把分类挂到自身之下", 400);
     }
-    if (!rows.some((r) => r.id === nextParentId)) {
-      throw new MediaError("not_found", `上级分类不存在：${nextParentId}`, 404);
+    const parent = rows.find((r) => r.id === nextParentId);
+    if (!parent) throw new MediaError("not_found", `上级分类不存在：${nextParentId}`, 404);
+    if (parent.kind !== current.kind) {
+      throw new MediaError("bad_request", "上级分类与子分类的媒资类型必须一致", 400);
     }
     if (isDescendantOf(rows, nextParentId, id)) {
       throw new MediaError("bad_request", "不能把分类移动到它自己的子孙分类之下（会形成环路）", 409);
@@ -208,7 +228,7 @@ export async function updateCategory(id: string, body: unknown): Promise<UpdateC
   }
   const nextName = input.name ?? current.name;
   if (nextName !== current.name || nextParentId !== current.parentId) {
-    await assertSiblingNameFree(nextParentId, nextName, id);
+    await assertSiblingNameFree(nextParentId, nextName, id, current.kind);
   }
 
   try {
@@ -234,7 +254,7 @@ export async function updateCategory(id: string, body: unknown): Promise<UpdateC
   let refreshedMedia = 0;
   if (structureChanged) {
     // 默认分类「其他」改名 / 移动时：未设置分类（category_id IS NULL）的历史媒资同样受影响
-    const defaultCategoryId = rows.find((r) => r.isSystem)?.id ?? null;
+    const defaultCategoryId = rows.find((r) => r.isSystem && r.kind === current.kind)?.id ?? null;
     const mediaIds = await listMediaIdsByCategories(
       collectSubtreeIds(rows, id),
       defaultCategoryId,
@@ -283,7 +303,7 @@ export async function deleteCategory(id: string): Promise<DeleteCategoryResult> 
   // 先迁移再删分类，避免依赖 FK 的 SetNull 兜底
   const [mediaIds, defaultCategory] = await Promise.all([
     listMediaIdsByCategories([id]),
-    ensureDefaultCategory(),
+    ensureDefaultCategory(current.kind),
   ]);
   if (mediaIds.length && defaultCategory) {
     await db.media.updateMany({

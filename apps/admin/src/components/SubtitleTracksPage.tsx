@@ -15,6 +15,8 @@ interface MediaOption {
   id: string;
   title: string | null;
   subtitleCount: number;
+  /** 音频媒资的预览走 am-lyrics（逐行），视频仍用原生字幕层 */
+  mediaType?: "VIDEO" | "AUDIO";
 }
 
 export function SubtitleTracksPage() {
@@ -85,7 +87,7 @@ export function SubtitleTracksPage() {
       }
     >
       {!items.length && !loading ? (
-        <Empty description="存储中暂无媒资（先到「媒资管理」上传视频）" />
+        <Empty description="存储中暂无媒资（先到「媒资管理 → 上传」添加文件）" />
       ) : current ? (
         <div className="flex flex-col">
           <Space size={6} style={{ marginBottom: 12 }} wrap>
@@ -99,6 +101,7 @@ export function SubtitleTracksPage() {
             key={current.id}
             mediaId={current.id}
             mediaTitle={current.title}
+            mediaType={current.mediaType}
             onChanged={() => void load()}
           />
         </div>

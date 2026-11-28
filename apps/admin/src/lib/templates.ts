@@ -30,6 +30,7 @@ type TemplateRow = {
   id: string;
   name: string;
   description: string | null;
+  kind: string;
   keepOriginal: boolean;
   encrypt: boolean;
   format: string;
@@ -47,6 +48,7 @@ export function templateRowToDto(row: TemplateRow): z.infer<typeof TranscodeTemp
     id: row.id,
     name: row.name,
     description: row.description,
+    kind: (row.kind === "AUDIO" ? "AUDIO" : "VIDEO") as "VIDEO" | "AUDIO",
     keep_original: row.keepOriginal,
     encrypt: row.encrypt,
     format: row.format as "HLS",
@@ -138,6 +140,7 @@ export async function createTemplate(
       data: {
         name: input.name,
         description: input.description ?? null,
+        kind: input.kind,
         keepOriginal: input.keep_original,
         encrypt: input.encrypt,
         format: input.format,
@@ -170,6 +173,7 @@ export async function updateTemplate(
   const data: Record<string, unknown> = {};
   if (input.name !== undefined) data.name = input.name;
   if (input.description !== undefined) data.description = input.description ?? null;
+  if (input.kind !== undefined) data.kind = input.kind;
   if (input.keep_original !== undefined) data.keepOriginal = input.keep_original;
   if (input.encrypt !== undefined) data.encrypt = input.encrypt;
   if (input.format !== undefined) data.format = input.format;

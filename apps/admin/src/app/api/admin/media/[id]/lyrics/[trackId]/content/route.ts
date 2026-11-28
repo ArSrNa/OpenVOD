@@ -1,0 +1,32 @@
+// /api/admin/media/{id}/lyrics/{trackId}/content：歌词原文读取 / 覆盖（ADR-0024）
+import { NextRequest, NextResponse } from "next/server";
+import { apiJson, auditAction, getAdminSession, unauthorized } from "@/lib/api";
+import { lyricsErrorResponse, readLyricsContent, replaceLyricsContent } from "@/lib/lyrics";
+
+export const dynamic = "force-dynamic";
+type Ctx = { params: Promise<{ id: string; trackId: string }> };
+
+export async function GET(req: NextRequest, ctx: Ctx): Promise<NextResponse> {
+  if (!(await getAdminSession(req))) return unauthorized();
+  try {
+    const { id, trackId } = await ctx.params;
+    const { body } = await readLyricsContent(id, trackId);
+    return new NextResponse(body, { headers: { "Content-Type": "application/ttml+xml; charset=utf-8", "Cache-Control": "no-store" } });
+  } catch (e) {
+    return lyricsErrorResponse(e);
+  }
+}
+
+export async function PUT(req: NextRequest, ctx: Ctx): Promise<NextResponse> {
+  const session = await getAdminSession(req);
+  if (!session) return unauthorized();
+  if (!req.body) return new NextResponse("请求体为空", { status: 400 });
+  try {
+    const { id, trackId } = await ctx.params;
+    const item = await replaceLyricsContent(id, trackId, new Uint8Array(await req.arrayBuffer()));
+    await auditAction(req, session, "lyrics.replace", id, { track_id: trackId });
+    return apiJson({ item });
+  } catch (e) {
+    return lyricsErrorResponse(e);
+  }
+}

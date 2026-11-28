@@ -13,7 +13,9 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   const session = await getAdminSession(req);
   if (!session) return unauthorized();
   try {
-    return apiJson(await listCategories());
+    const kind = req.nextUrl.searchParams.get("kind");
+    const filter = kind === "VIDEO" || kind === "AUDIO" ? kind : undefined;
+    return apiJson(await listCategories(filter));
   } catch (e) {
     return categoryErrorResponse(e);
   }
@@ -25,6 +27,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   try {
     const item = await createCategory(await req.json().catch(() => null));
     await auditAction(req, session, "category.create", item.id, {
+      kind: item.kind,
       name: item.name,
       parent_id: item.parent_id,
     });

@@ -37,6 +37,10 @@ type distributionPolicy struct {
 	TemplateIDs []string
 	// 字幕可访问性
 	Subtitles bool
+	// TTML 歌词可访问性（ADR-0024）
+	Lyrics bool
+	// 允许播放的媒资类型（ADR-0025）；nil = 两类都允许
+	MediaTypes []string
 }
 
 type distributionPolicyJSON struct {
@@ -48,11 +52,13 @@ type distributionPolicyJSON struct {
 	AllowList   *bool    `json:"allow_list"`
 	TemplateIDs []string `json:"template_ids"`
 	Subtitles   *bool    `json:"subtitles"`
+	Lyrics      *bool    `json:"lyrics"`
+	MediaTypes  []string `json:"media_types"`
 }
 
 /** defaultDistributionPolicy 最宽松默认：与改造前行为逐字一致 */
 func defaultDistributionPolicy() distributionPolicy {
-	return distributionPolicy{ListMode: listModeAll, AllowList: true, Subtitles: true}
+	return distributionPolicy{ListMode: listModeAll, AllowList: true, Subtitles: true, Lyrics: true}
 }
 
 /**
@@ -105,6 +111,12 @@ func parseDistributionPolicy(raw string) distributionPolicy {
 	}
 	if v.Subtitles != nil {
 		p.Subtitles = *v.Subtitles
+	}
+	if v.Lyrics != nil {
+		p.Lyrics = *v.Lyrics
+	}
+	if types := normalizeIDList(v.MediaTypes); len(types) > 0 {
+		p.MediaTypes = types
 	}
 	return p
 }
@@ -215,6 +227,19 @@ func (s distributionScope) AllowsCategory(categoryID string) bool {
 	return s.allowedCategories[categoryID]
 }
 
+/** AllowsMediaType 该媒资类型是否在允许范围内（ADR-0025）；nil = 两类都允许 */
+func (s distributionScope) AllowsMediaType(mediaType string) bool {
+	if len(s.policy.MediaTypes) == 0 {
+		return true
+	}
+	for _, t := range s.policy.MediaTypes {
+		if t == mediaType {
+			return true
+		}
+	}
+	return false
+}
+
 /** AllowsMedia 该媒资是否在允许播放范围内；列表可见性单独由 ListAllowed 判定 */
 func (s distributionScope) AllowsMedia(mediaID, categoryID string) bool {
 	switch s.policy.ListMode {
@@ -249,9 +274,13 @@ func (s distributionScope) TemplateAllowed(tpl string) bool {
 /** SubtitlesAllowed 字幕可访问性 */
 func (s distributionScope) SubtitlesAllowed() bool { return s.policy.Subtitles }
 
+/** LyricsAllowed TTML 歌词可访问性 */
+func (s distributionScope) LyricsAllowed() bool { return s.policy.Lyrics }
+
 /** Restricted 是否配置了任何会改变默认行为的限制（默认用户走原路径，零新增成本） */
 func (s distributionScope) Restricted() bool {
-	return !s.policy.AllowList || s.policy.ListMode != listModeAll || len(s.policy.TemplateIDs) > 0
+	return !s.policy.AllowList || s.policy.ListMode != listModeAll ||
+		len(s.policy.TemplateIDs) > 0 || len(s.policy.MediaTypes) > 0
 }
 
 /** restrictTemplateCandidates 用户模板白名单 ∩ 候选（保持候选顺序） */

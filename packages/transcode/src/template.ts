@@ -9,7 +9,7 @@
 //   - 保持原分辨率档（mode=source，2026-10-05 增）：分辨率维度恒取源值、不写 scale 滤镜，
 //     是否执行由帧率 / 码率维度判定（三维度均不低于源则跳过）；仍重编码，与 keep_original（-c copy）不同。
 // argv 只做数组插值，永不经 shell 拼接（ADR-0008 安全边界）；密钥路径仅 Worker 注入。
-import { TranscodeTemplateParams, z } from "@openvod/contracts";
+import { AudioTemplateParams, TranscodeTemplateParams, z } from "@openvod/contracts";
 import { inputArgs } from "./ffmpeg-input";
 import { compileWatermarkFilter, type WatermarkSnapshotValue } from "./watermark";
 
@@ -393,6 +393,50 @@ export function compileKeepOriginal(opts: {
     "-progress", "pipe:1",
     `${opts.outDir}/index.m3u8`,
   ];
+}
+
+/**
+ * 音频-only HLS 编译（ADR-0023）：单档 AAC → TS 分片 → index.m3u8，可选 AES-128。
+ * 纯音频无画面：-vn 不要视频、-map 0:a:0 取第一音轨；无水印 / 分辨率 / keep_original。
+ */
+export function compileAudioVariant(opts: {
+  rawParams: unknown;
+  input: string;
+  outDir: string;
+  keyInfoPath?: string;
+  hlsTimeSec?: number;
+}): VariantPlan {
+  const parsed = AudioTemplateParams.safeParse(opts.rawParams);
+  if (!parsed.success) {
+    throw new TemplateCompileError(
+      `音频模板参数非法：${parsed.error.issues[0]?.path.join(".")} ${parsed.error.issues[0]?.message}`,
+    );
+  }
+  const p = parsed.data;
+  const argv = [
+    "-y",
+    ...inputArgs(opts.input),
+    "-vn",
+    "-map", "0:a:0",
+    "-c:a", "aac",
+    "-b:a", `${p.bitrate_kbps}k`,
+    ...(p.sample_rate != null ? ["-ar", String(p.sample_rate)] : []),
+    ...(p.channels != null ? ["-ac", String(p.channels)] : []),
+    "-hls_time", String(opts.hlsTimeSec ?? 6),
+    "-hls_playlist_type", "vod",
+    "-hls_segment_filename", `${opts.outDir}/seg-%05d.ts`,
+    ...(opts.keyInfoPath ? ["-hls_key_info_file", opts.keyInfoPath] : []),
+    "-progress", "pipe:1",
+    `${opts.outDir}/index.m3u8`,
+  ];
+  return {
+    name: "audio",
+    width: 0,
+    height: 0,
+    skipped: false,
+    argv,
+    videoBitrateK: p.bitrate_kbps,
+  };
 }
 
 export type { TemplateParams };

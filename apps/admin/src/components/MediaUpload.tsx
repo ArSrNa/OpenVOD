@@ -43,7 +43,7 @@ function formatElapsed(ms: number): string {
 // 表体限高 + 横向滚动（列宽合计，spec.md §3.0 表格滚动约定）
 const TABLE_MIN_WIDTH = 1310;
 
-export function MediaUpload() {
+export function MediaUpload({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDIO" } = {}) {
   const router = useRouter();
   const tasks = useSyncExternalStore(
     uploadManager.subscribe,
@@ -217,7 +217,7 @@ export function MediaUpload() {
               size="small"
               type="link"
               style={{ paddingInline: 4 }}
-              onClick={() => router.push("/media")}
+              onClick={() => router.push(mediaType === "AUDIO" ? "/audio" : "/media")}
             >
               去媒资列表
             </Button>,
@@ -266,7 +266,7 @@ export function MediaUpload() {
     <div>
       <Upload.Dragger
         multiple
-        accept="video/*"
+        accept={mediaType === "AUDIO" ? "audio/*,.flac,.opus" : "video/*"}
         showUploadList={false}
         beforeUpload={(file) => {
           // 关闭 antd 默认 POST：本次选择 / 拖入的文件逐个加入任务列表（不立即上传，
@@ -278,7 +278,9 @@ export function MediaUpload() {
         <p className="ant-upload-drag-icon">
           <InboxOutlined />
         </p>
-        <p className="ant-upload-text">点击或拖拽视频到此区域上传</p>
+        <p className="ant-upload-text">
+          {mediaType === "AUDIO" ? "点击或拖拽音频到此区域上传" : "点击或拖拽视频到此区域上传"}
+        </p>
         <p className="ant-upload-hint">
           支持一次拖入多个文件，当前并发数：{UPLOAD_CONCURRENCY}
         </p>

@@ -11,6 +11,7 @@ export const ERROR_CODES = [
   "session_limit",
   "template_not_allowed",
   "subtitle_not_allowed",
+  "lyrics_not_allowed",
   "rate_limited",
   "not_implemented",
   "internal",
@@ -24,6 +25,8 @@ export const TOKEN_TYPES = {
   segment: "s",
   key: "k",
   subtitle: "v",
+  /** TTML 歌词轨（ADR-0024） */
+  lyrics: "l",
 } as const;
 
 export type TokenType = (typeof TOKEN_TYPES)[keyof typeof TOKEN_TYPES];
@@ -56,6 +59,9 @@ export const STORAGE_KEYS = {
   // proceed：字幕仍挂在媒资下（不属于任何模板产物；保留段，spec.md §1.3）
   proceedSubtitle: (mediaId: string, trackId: string) =>
     `proceed/${mediaId}/subtitles/${trackId}.vtt`,
+  // proceed：TTML 歌词轨（ADR-0024），与字幕并列的保留段
+  proceedLyrics: (mediaId: string, trackId: string) =>
+    `proceed/${mediaId}/lyrics/${trackId}.ttml`,
   // cover：封面与图片（ext 按实际上传格式落键，默认 jpg）
   coverPoster: (mediaId: string, ext: string = "jpg") => `cover/${mediaId}/poster.${ext}`,
   // metadata
@@ -68,8 +74,8 @@ export const STORAGE_KEYS = {
 // ---- proceed 分区的产物目录识别（spec.md §1.3/§1.4） ----
 /** 模板 ID 形状：Prisma cuid（`c` + 20 位以上小写字母数字）——用它区分「模板产物目录」与旧布局目录 */
 export const TEMPLATE_ID_PATTERN = /^c[a-z0-9]{20,}$/;
-/** `proceed/{id}/` 下不参与模板分组的保留段（字幕等非转码产物） */
-export const PROCEED_RESERVED_SEGMENTS = ["subtitles"] as const;
+/** `proceed/{id}/` 下不参与模板分组的保留段（字幕 / 歌词等非转码产物） */
+export const PROCEED_RESERVED_SEGMENTS = ["subtitles", "lyrics"] as const;
 /** 旧布局（无模板段，`proceed/{id}/{variant}/…`）在列表/详情里归入的名称 */
 export const LEGACY_PRODUCT_LABEL = "未分组（旧布局）";
 
@@ -83,6 +89,26 @@ export const SUBTITLE_MAX_BYTES = 5 * 1024 * 1024;
 export const SUBTITLE_LABEL_MAX = 64;
 /** 字幕对象 Content-Type（分发端与存储落键共用） */
 export const SUBTITLE_CONTENT_TYPE = "text/vtt; charset=utf-8";
+
+// ---- TTML 歌词轨（ADR-0024）----
+
+/** 歌词轨道 ID 形状：与字幕轨道同形（cuid），用于路由 / 键名白名单校验 */
+export const LYRICS_TRACK_ID_PATTERN = /^c[a-z0-9]{20,}$/;
+/** 单歌词文件上限（字节）：与字幕一致，低于 P0 的 6MB 响应体上限 */
+export const LYRICS_MAX_BYTES = 5 * 1024 * 1024;
+/** 歌词展示名长度上限 */
+export const LYRICS_LABEL_MAX = 64;
+/** 歌词对象 Content-Type */
+export const LYRICS_CONTENT_TYPE = "application/ttml+xml; charset=utf-8";
+/** 歌词轨 ID 生成（与字幕轨同形；id 同时是存储文件名与 API 路径参数） */
+export function generateLyricsTrackId(): string {
+  const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  let id = "c";
+  for (const b of bytes) id += alphabet[b % alphabet.length];
+  return id;
+}
 
 /**
  * 生成字幕轨道 ID（spec.md §7.1）：cuid 形状（`c` + 24 位小写字母数字，共 25 字符）。
@@ -233,6 +259,30 @@ export const MEDIA_DEFAULT_CATEGORY_NAME = "其他";
 /** 默认分类描述（首次创建时写入） */
 export const MEDIA_DEFAULT_CATEGORY_DESCRIPTION =
   "未设置分类的媒资默认归入此分类（系统内置，不可删除）";
+
+// 音频默认分类（ADR-0025）：与视频各一棵树，运行时按 kind 幂等补齐
+/** 音频默认分类 ID（MySQL 迁移插入 + SQLite 运行时幂等创建共用） */
+export const MEDIA_AUDIO_DEFAULT_CATEGORY_ID = "caudio000000000000000";
+/** 音频默认分类名（与视频共用「其他」） */
+export const MEDIA_AUDIO_DEFAULT_CATEGORY_NAME = "其他";
+/** 音频默认分类描述 */
+export const MEDIA_AUDIO_DEFAULT_CATEGORY_DESCRIPTION =
+  "未设置分类的音频媒资默认归入此分类（系统内置，不可删除）";
+
+/** 按媒资类型取默认分类常量（ADR-0025） */
+export function mediaDefaultCategory(kind: "VIDEO" | "AUDIO") {
+  return kind === "AUDIO"
+    ? {
+        id: MEDIA_AUDIO_DEFAULT_CATEGORY_ID,
+        name: MEDIA_AUDIO_DEFAULT_CATEGORY_NAME,
+        description: MEDIA_AUDIO_DEFAULT_CATEGORY_DESCRIPTION,
+      }
+    : {
+        id: MEDIA_DEFAULT_CATEGORY_ID,
+        name: MEDIA_DEFAULT_CATEGORY_NAME,
+        description: MEDIA_DEFAULT_CATEGORY_DESCRIPTION,
+      };
+}
 
 /**
  * 自定义元数据公开白名单键（ADR-0004「按公开白名单输出」，spec.md §8.4）：

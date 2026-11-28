@@ -50,6 +50,8 @@ const MODULES = [
 const MEDIA_CHILDREN = [
   { key: "/media", label: "视频管理" },
   { key: "/media/upload", label: "视频上传" },
+  { key: "/audio", label: "音频管理" },
+  { key: "/audio/upload", label: "音频上传" },
 ];
 
 // 系统设置二级菜单：设置项按域拆子页（/settings 本身只做重定向到首个子页）
@@ -77,6 +79,8 @@ const ROUTE_PAGES = new Set([
   "/",
   "/media",
   "/media/upload",
+  "/audio",
+  "/audio/upload",
   "/categories",
   "/templates",
   "/watermarks",

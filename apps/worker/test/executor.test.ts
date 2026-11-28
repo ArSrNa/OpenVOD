@@ -252,6 +252,7 @@ function job(snapshot: Record<string, unknown>): TranscodeJobRow {
 const TEMPLATE_ENCRYPTED = {
   template_id: TEMPLATE_A,
   name: "200p 加密",
+  kind: "VIDEO" as const,
   keep_original: false,
   encrypt: true,
   format: "HLS",
@@ -665,6 +666,7 @@ describe("M2 执行器：水印烧录", () => {
         job({
           template_id: TEMPLATE_A,
           name: "脏快照",
+          kind: "VIDEO" as const,
           keep_original: true,
           encrypt: false,
           format: "HLS",

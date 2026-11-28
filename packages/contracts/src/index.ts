@@ -5,6 +5,7 @@
 import { z } from "zod";
 import {
   ERROR_CODES,
+  LYRICS_LABEL_MAX,
   MEDIA_CATEGORY_DESCRIPTION_MAX,
   MEDIA_CATEGORY_NAME_MAX,
   MEDIA_CATEGORY_SORT_MAX,
@@ -46,9 +47,15 @@ export const LoginResponse = z.object({
 });
 
 // ---- 媒体元数据（ADR-0010） ----
+
+/** 媒资类型（ADR-0023）：决定上传格式、转码模板与播放器形态 */
+export const MEDIA_TYPES = ["VIDEO", "AUDIO"] as const;
+
 export const MediaSubtitleDTO = z.object({
   id: z.string(),
   lang: z.string(), // BCP-47
+  /** 上传来源格式（ADR-0024）；内容恒为 WebVTT */
+  source_format: z.enum(["VTT", "SRT", "LRC"]),
   label: z.string(),
   is_default: z.boolean(),
 });
@@ -57,6 +64,21 @@ export const MediaSubtitleDTO = z.object({
 export const PlaybackSubtitleDTO = MediaSubtitleDTO.extend({
   url: z.string(),
 });
+
+/** TTML 歌词轨（ADR-0024）：多轨按独立 ID 区分，不按语言 */
+export const MediaLyricsDTO = z.object({
+  id: z.string(),
+  label: z.string(),
+  is_default: z.boolean(),
+});
+
+/**
+ * 播放链路歌词轨（play 返回）：url 为带 typ=l 签名 token 的 .ttml 地址。
+ * meta title 避免与 MediaDetail 的内联 Lyric 在 Go 同包重名（同 PlaybackSubtitle 处理）。
+ */
+export const PlaybackLyricsDTO = MediaLyricsDTO.extend({
+  url: z.string(),
+}).meta({ title: "PlaybackLyric" });
 
 /**
  * 播放链路可用模板产物（play 返回；spec.md §11.1）：「清晰度」选项 = 存储实际存在的模板子树
@@ -78,6 +100,8 @@ export const PlaybackTemplateDTO = z
 export const MediaListItem = z.object({
   id: z.string(),
   title: z.string(),
+  /** 媒资类型（ADR-0023） */
+  media_type: z.enum(MEDIA_TYPES),
   poster_url: z.string().nullable(),
   duration_ms: z.number().int().nullable(),
   /** 自定义元数据公开白名单（`category` / `description` / `tags`，spec.md §8.4；ADR-0004 media.customData） */
@@ -93,10 +117,17 @@ export const MediaDetail = MediaListItem.extend({
       height: z.number().int().nullable(),
       video_codec: z.string().nullable(),
       audio_codec: z.string().nullable(),
+      /** 音频流专属字段（ADR-0023）；视频媒资可能为 null */
+      audio_profile: z.string().nullable(),
+      sample_rate: z.number().int().nullable(),
+      channels: z.number().int().nullable(),
+      channel_layout: z.string().nullable(),
       bitrate_bps: z.number().int().nullable(),
     })
     .nullable(),
   subtitles: z.array(MediaSubtitleDTO),
+  /** TTML 歌词轨（ADR-0024）；视频媒资恒为空数组 */
+  lyrics: z.array(MediaLyricsDTO),
   playable: z.boolean(),
 });
 
@@ -123,6 +154,8 @@ export const PlaybackResponse = z.object({
   subtitles: z.array(PlaybackSubtitleDTO.meta({ title: "PlaybackSubtitle" })),
   /** 该媒资实际存在的模板产物列表（spec.md §11.1，恒为数组；旧布局为 `[]`）。清晰度切换用 */
   templates: z.array(PlaybackTemplateDTO),
+  /** TTML 歌词轨（ADR-0024）；策略关闭时轨道的 url 为空字符串 */
+  lyrics: z.array(PlaybackLyricsDTO),
 });
 
 export const PageQuery = z.object({
@@ -215,11 +248,26 @@ export const TranscodeTemplateParams = z
 
 export const TEMPLATE_FORMATS = ["HLS"] as const;
 
+/** 模板适用媒资类型（ADR-0023）：视频模板用 TranscodeTemplateParams；音频模板用 AudioTemplateParams */
+export const TEMPLATE_KINDS = ["VIDEO", "AUDIO"] as const;
+
+/**
+ * 音频模板参数（ADR-0023）：单档 AAC，无分辨率 / 帧率 / 水印 / keep_original。
+ * WAV/FLAC 等无损源转 AAC 只为统一格式与码率；加密开关仍由模板 encrypt 决定。
+ */
+export const AudioTemplateParams = z.object({
+  codec: z.literal("aac"),
+  bitrate_kbps: z.number().int().min(32).max(320),
+  sample_rate: z.number().int().min(8000).max(192000).optional(),
+  channels: z.number().int().min(1).max(8).optional(),
+});
+
 /** 模板 DTO（API 输出形状；keep_original=true 时 params 可为 null —— 只加密流程无重编码参数） */
 export const TranscodeTemplateDTO = z.object({
   id: z.string(),
   name: z.string(),
   description: z.string().nullable(),
+  kind: z.enum(TEMPLATE_KINDS),
   keep_original: z.boolean(),
   encrypt: z.boolean(),
   format: z.enum(TEMPLATE_FORMATS),
@@ -235,10 +283,12 @@ export const TranscodeTemplateDTO = z.object({
 const TranscodeTemplateInput = z.object({
   name: z.string().trim().min(1, "模板名不能为空").max(100),
   description: z.string().max(500).optional(),
+  kind: z.enum(TEMPLATE_KINDS),
   keep_original: z.boolean(),
   encrypt: z.boolean(),
   format: z.enum(TEMPLATE_FORMATS),
-  params: TranscodeTemplateParams.optional(),
+  /** 视频模板用 TranscodeTemplateParams；音频模板用 AudioTemplateParams（ADR-0023） */
+  params: z.union([TranscodeTemplateParams, AudioTemplateParams]).optional(),
   is_default: z.boolean(),
   /** 关联水印模板（透传字段；显式 null = 解除关联；缺省 = 不修改） */
   watermark_id: z.string().min(1).nullable().optional(),
@@ -252,6 +302,7 @@ const assertNoWatermarkOnKeepOriginal = (v: { keep_original: boolean; watermark_
   !v.keep_original || v.watermark_id == null;
 
 export const CreateTranscodeTemplateRequest = TranscodeTemplateInput.extend({
+  kind: z.enum(TEMPLATE_KINDS).default("VIDEO"),
   keep_original: z.boolean().default(false),
   encrypt: z.boolean().default(false),
   format: z.enum(TEMPLATE_FORMATS).default("HLS"),
@@ -264,6 +315,18 @@ export const CreateTranscodeTemplateRequest = TranscodeTemplateInput.extend({
   .refine(assertNoWatermarkOnKeepOriginal, {
     message: "「保持原视频配置」不重编码，无法烧录水印（请关闭保持原视频或取消水印关联）",
     path: ["watermark_id"],
+  })
+  .refine((v) => v.kind !== "AUDIO" || !v.keep_original, {
+    message: "音频模板不支持「保持原视频配置」",
+    path: ["keep_original"],
+  })
+  .refine((v) => v.kind !== "AUDIO" || v.watermark_id == null, {
+    message: "音频模板不能关联水印",
+    path: ["watermark_id"],
+  })
+  .refine((v) => v.kind !== "AUDIO" || v.params?.codec === "aac", {
+    message: "音频模板必须提供 AAC 编码参数",
+    path: ["params"],
   });
 
 /** PATCH 语义：字段缺省 = 不修改（不带默认值，避免误改） */
@@ -439,10 +502,12 @@ export const TranscodeTemplateSnapshot = z
   .object({
     template_id: z.string(),
     name: z.string(),
+    /** 模板适用媒资类型（ADR-0023）：Worker 据此选视频 / 音频编译链 */
+    kind: z.enum(TEMPLATE_KINDS),
     keep_original: z.boolean(),
     encrypt: z.boolean(),
     format: z.enum(TEMPLATE_FORMATS),
-    params: TranscodeTemplateParams.nullable(),
+    params: z.union([TranscodeTemplateParams, AudioTemplateParams]).nullable(),
     /** 关联水印快照（null / 缺省 = 不烧录水印） */
     watermark: WatermarkSnapshot.nullable().optional(),
   })
@@ -685,11 +750,13 @@ export const DistributionListScope = z
   });
 
 /**
- * 用户级分发策略（分发端强制，ADR-0022）：
+ * 用户级分发策略（分发端强制，ADR-0022；ADR-0025 增 media_types）：
  *   - list_scope：允许播放范围；category_ids 含子孙分类；media_ids 精确指定媒资；
  *   - allow_list：是否允许获取列表；关闭后仍可按 ID 播放，但列表为空；
  *   - template_ids：null / [] = 不限制；非空 = 允许播放的转码模板白名单；
- *   - subtitles：字幕可访问性（两态）。
+ *   - subtitles：字幕可访问性（两态）；
+ *   - lyrics：TTML 歌词可访问性（两态，ADR-0024）；
+ *   - media_types：允许播放的媒资类型（默认两类都允许；空数组 = 一条都不给）。
  * 分发端对 NULL / 脏值按最宽松降级，绝不让播放因策略解析失败中断。
  */
 export const DistributionPolicy = z.object({
@@ -697,6 +764,8 @@ export const DistributionPolicy = z.object({
   allow_list: z.boolean().default(true),
   template_ids: z.array(z.string()).nullable().default(null),
   subtitles: z.boolean().default(true),
+  lyrics: z.boolean().default(true),
+  media_types: z.array(z.enum(MEDIA_TYPES)).min(1).default(["VIDEO", "AUDIO"]),
 });
 
 /** 用户 DTO（绝不包含 password_hash：管理端无查看口令哈希的入口） */
@@ -784,6 +853,8 @@ export const DistributionOptionsResponse = z.object({
       id: z.string(),
       name: z.string(),
       parent_id: z.string().nullable(),
+      /** 分类归属类型（ADR-0025）：表单按当前媒资类型过滤 */
+      kind: z.enum(["VIDEO", "AUDIO"]),
       is_system: z.boolean(),
     }),
   ),
@@ -797,12 +868,17 @@ export const DistributionOptionsResponse = z.object({
 /** media_subtitles.status 取值（与 Prisma `SubtitleStatus` 枚举逐字一致；v1 上传同步校验，恒为 READY） */
 export const SUBTITLE_STATUSES = ["PROCESSING", "READY", "FAILED"] as const;
 
+/** 字幕上传可接受的文件格式（ADR-0024：上传时归一化为 WebVTT） */
+export const SUBTITLE_FORMATS = ["VTT", "SRT", "LRC"] as const;
+
 /** 字幕轨道 DTO（管理端「字幕管理」抽屉；spec.md §7.4） */
 export const SubtitleTrackDTO = z.object({
   /** trackId：同时是 media_subtitles.id、存储文件名与 API 路径参数（spec.md §7.1） */
   id: z.string(),
   /** BCP-47 语言标签（服务端归一化后的连字符形态，如 `zh-CN`） */
   lang: z.string(),
+  /** 上传来源格式（ADR-0024） */
+  source_format: z.enum(SUBTITLE_FORMATS),
   label: z.string(),
   is_default: z.boolean(),
   status: z.enum(SUBTITLE_STATUSES),
@@ -826,6 +902,32 @@ export const UpdateSubtitleTrackRequest = z
   })
   .refine((v) => Object.keys(v).length > 0, { message: "没有需要更新的字段" });
 
+// ---- TTML 歌词轨管理（spec.md §7；ADR-0024）----
+// 仅管理端消费；分发端只消费 PlaybackLyricsDTO（随 play 下发）。不进 gen-json.ts 清单。
+
+/** 歌词轨 DTO（管理端「歌词管理」抽屉）：多轨按独立 id 区分，不按语言 */
+export const LyricsTrackDTO = z.object({
+  id: z.string(),
+  label: z.string(),
+  is_default: z.boolean(),
+  status: z.enum(SUBTITLE_STATUSES),
+  bytes: z.number().int(),
+  content_version: z.number().int(),
+  /** 相对存储键 proceed/{mediaId}/lyrics/{id}.ttml */
+  storage_key: z.string(),
+  storage_ok: z.boolean().nullable(),
+  created_at: z.string(),
+  updated_at: z.string(),
+});
+
+/** PATCH 歌词轨元信息：字段缺省 = 不修改 */
+export const UpdateLyricsTrackRequest = z
+  .object({
+    label: z.string().trim().min(1, "展示名不能为空").max(LYRICS_LABEL_MAX).optional(),
+    is_default: z.boolean().optional(),
+  })
+  .refine((v) => Object.keys(v).length > 0, { message: "没有需要更新的字段" });
+
 // ---- 媒资分类与自定义元数据（spec.md §8；ADR-0016）----
 // 仅管理端消费：分发端不消费分类 DTO（自定义元数据经 `media.custom_data` 的**公开白名单**
 // 输出，Go 侧手工对齐，见 spec.md §8.4）→ 本节**不进 gen-json.ts 清单、不生成 Go struct**
@@ -834,6 +936,8 @@ export const UpdateSubtitleTrackRequest = z
 /** 分类节点 DTO（管理端「分类管理」页；层级由 `parent_id` 表达，客户端组树，spec.md §8.1） */
 export const MediaCategoryDTO = z.object({
   id: z.string(),
+  /** 归属类型（ADR-0025）：视频 / 音频各一棵树 */
+  kind: z.enum(MEDIA_TYPES),
   name: z.string(),
   description: z.string().nullable(),
   /** 上级分类 ID；null = 顶级 */
@@ -856,6 +960,7 @@ export const MediaCategoryListResponse = z.object({
 
 /** 分类字段基对象（无默认值；create 附加默认值，update 取 partial —— zod v4 禁止对带 refine 的 schema 调 .partial()） */
 const MediaCategoryInput = z.object({
+  kind: z.enum(MEDIA_TYPES),
   name: z
     .string()
     .trim()
@@ -874,6 +979,7 @@ const MediaCategoryInput = z.object({
 });
 
 export const CreateMediaCategoryRequest = MediaCategoryInput.extend({
+  kind: z.enum(MEDIA_TYPES).default("VIDEO"),
   sort_order: z.number().int().min(0).max(MEDIA_CATEGORY_SORT_MAX).default(0),
 });
 

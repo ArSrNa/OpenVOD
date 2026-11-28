@@ -215,6 +215,7 @@ export function PlayView({ mediaId }: { mediaId: string }) {
         reloadToken={reloadToken}
         onLoadedMetadata={handleLoadedMetadata}
         onDiagnostic={setDiagnostic}
+        audioOnly={detail.media_type === "AUDIO"}
       />
 
       {diagnostic ? (

@@ -146,6 +146,7 @@ type Media struct {
 	ID              string         `db:"id"`
 	Title           string         `db:"title"`
 	Status          string         `db:"status"`
+	MediaType       string         `db:"media_type"` // 媒资类型（ADR-0023）：分发策略按类型过滤
 	CategoryID      sql.NullString `db:"category_id"` // 用户级分发策略的分类判定（ADR-0022）
 	CustomData      sql.NullString `db:"custom_data"`
 	DurationMs      sql.NullInt64  `db:"duration_ms"`
@@ -157,7 +158,7 @@ type Media struct {
 func (s *Store) MediaByID(ctx context.Context, id string) (*Media, error) {
 	var m Media
 	err := s.db.GetContext(ctx, &m,
-		`SELECT id, title, status, category_id, custom_data, duration_ms, poster_key, probe, product_settings
+		`SELECT id, title, status, media_type, category_id, custom_data, duration_ms, poster_key, probe, product_settings
 		   FROM media WHERE id = ? LIMIT 1`, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -173,7 +174,7 @@ func (s *Store) MediaByID(ctx context.Context, id string) (*Media, error) {
 func (s *Store) ListReady(ctx context.Context, limit int) ([]Media, error) {
 	rows := []Media{}
 	err := s.db.SelectContext(ctx, &rows,
-		`SELECT id, title, status, category_id, custom_data, duration_ms, poster_key, probe, product_settings
+		`SELECT id, title, status, media_type, category_id, custom_data, duration_ms, poster_key, probe, product_settings
 		   FROM media WHERE status = 'READY'
 		  ORDER BY COALESCE(published_at, uploaded_at, created_at) DESC, id DESC
 		  LIMIT ?`, limit)
@@ -233,6 +234,44 @@ func (s *Store) SubtitleByTrackID(ctx context.Context, mediaID, trackID string) 
 	var row Subtitle
 	err := s.db.GetContext(ctx, &row,
 		`SELECT id, lang, label, is_default, storage_key, content_version FROM media_subtitles
+		  WHERE id = ? AND media_id = ? AND status = 'READY' LIMIT 1`, trackID, mediaID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+// ---- TTML 歌词轨（ADR-0024，与字幕分开的独立实体） ----
+
+type Lyrics struct {
+	ID             string `db:"id"`
+	Label          string `db:"label"`
+	IsDefault      bool   `db:"is_default"`
+	StorageKey     string `db:"storage_key"`
+	ContentVersion int    `db:"content_version"`
+}
+
+/** ReadyLyrics 该媒资的就绪歌词轨（status=READY） */
+func (s *Store) ReadyLyrics(ctx context.Context, mediaID string) ([]Lyrics, error) {
+	rows := []Lyrics{}
+	err := s.db.SelectContext(ctx, &rows,
+		`SELECT id, label, is_default, storage_key, content_version FROM media_lyrics
+		  WHERE media_id = ? AND status = 'READY'
+		  ORDER BY is_default DESC, created_at ASC`, mediaID)
+	if err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+/** LyricsByTrackID 按独立轨道 ID 取歌词行（限定 media_id 防跨媒资引用） */
+func (s *Store) LyricsByTrackID(ctx context.Context, mediaID, trackID string) (*Lyrics, error) {
+	var row Lyrics
+	err := s.db.GetContext(ctx, &row,
+		`SELECT id, label, is_default, storage_key, content_version FROM media_lyrics
 		  WHERE id = ? AND media_id = ? AND status = 'READY' LIMIT 1`, trackID, mediaID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound

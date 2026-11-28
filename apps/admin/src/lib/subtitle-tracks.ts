@@ -8,7 +8,14 @@ import {
   generateSubtitleTrackId,
 } from "@openvod/shared";
 import { SubtitleTrackDTO, UpdateSubtitleTrackRequest, z } from "@openvod/contracts";
-import { VttError, normalizeSubtitleLabel, normalizeSubtitleLang, toVttText } from "./vtt";
+import {
+  VttError,
+  detectSourceFormat,
+  normalizeSubtitleLabel,
+  normalizeSubtitleLang,
+  toVttText,
+  type SubtitleSourceFormat,
+} from "./vtt";
 
 /** 业务错误（code 对齐 @openvod/shared ERROR_CODES） */
 export class SubtitleError extends Error {
@@ -28,6 +35,8 @@ export interface SubtitleRow {
   id: string;
   mediaId: string;
   lang: string;
+  /** 上传来源格式（ADR-0024） */
+  sourceFormat: SubtitleSourceFormat;
   label: string;
   isDefault: boolean;
   status: string;
@@ -43,6 +52,7 @@ export interface SubtitleCreateData {
   id: string;
   mediaId: string;
   lang: string;
+  sourceFormat: SubtitleSourceFormat;
   label: string;
   isDefault: boolean;
   storageKey: string;
@@ -122,6 +132,7 @@ async function toDto(row: SubtitleRow, deps: SubtitleDeps): Promise<SubtitleTrac
   return {
     id: row.id,
     lang: row.lang,
+    source_format: (row.sourceFormat ?? "vtt").toUpperCase() as SubtitleTrackDto["source_format"],
     label: row.label,
     is_default: row.isDefault,
     status: row.status as SubtitleTrackDto["status"],
@@ -195,6 +206,7 @@ export async function createSubtitle(
       id: trackId,
       mediaId,
       lang,
+      sourceFormat: wrapVtt(() => detectSourceFormat(input.bytes)),
       label,
       isDefault,
       storageKey,

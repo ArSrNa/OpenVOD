@@ -45,6 +45,7 @@ root 下按资产类别分四个分区，互不嵌套：
 {root}/proceed/{id}/{templateId}/{variant}/index.m3u8       # 子清单
 {root}/proceed/{id}/{templateId}/{variant}/seg-{n}.ts       # 分片（AES-128 加密）
 {root}/proceed/{id}/subtitles/{trackId}.vtt                 # 字幕（保留段；trackId = 轨道唯一 ID，规则见 §7）
+{root}/proceed/{id}/lyrics/{trackId}.ttml                   # TTML 歌词（保留段；ADR-0024）
 {root}/cover/{id}/poster.jpg                                # 海报 / 封面图
 {root}/metadata/{id}/probe.json                             # ffprobe 系统元数据
 {root}/metadata/{id}/custom.json                            # 业务扩展元数据（自定义元数据投影，§8.3）
@@ -57,7 +58,7 @@ root 下按资产类别分四个分区，互不嵌套：
 - 第一级是媒资 ID，第二级是**模板 ID**（即 `transcode_templates.id`，cuid）：目录名就是模板 ID，所以「这份产物是哪个模板转出来的」可以直接从存储键读出；
 - 同一媒资**允许多套模板产物并存**（如「原画加密」与「1080p 加密」各一套），互不覆盖；重转某个模板只替换 / 清理**该模板子树**（§5.2）；
 - 单次发起转码可**多选模板**（§2.1）：每个模板各入队一条任务、各落一个 `proceed/{id}/{templateId}/` 子树，一次提交即可同时产出多套互不覆盖的产物；
-- `proceed/{id}/subtitles/` 是**保留段**：字幕不属于模板产物，不参与模板分组。模板 ID 为 cuid 形状（`TEMPLATE_ID_PATTERN = /^c[a-z0-9]{20,}$/`），与保留段不会冲突；字幕文件名 `{trackId}` 即轨道唯一 ID（= `media_subtitles.id`，服务端生成），权威规则见 §7；
+- `proceed/{id}/subtitles/` 与 `proceed/{id}/lyrics/` 是**保留段**：字幕 / TTML 歌词不属于模板产物，不参与模板分组。模板 ID 为 cuid 形状（`TEMPLATE_ID_PATTERN = /^c[a-z0-9]{20,}$/`），与保留段不会冲突；字幕文件名 `{trackId}` 即轨道唯一 ID（= `media_subtitles.id`，服务端生成），权威规则见 §7；
 - **旧布局兼容**：M2 之前的产物落在 `proceed/{id}/{variant}/…`（无模板段），列举时归入空模板 ID 并展示为「未分组（旧布局）」；对该媒资重转码一次即可迁到新布局。
 
 ### 1.4 媒资列举规则（管理端「媒资列表」）

@@ -23,6 +23,8 @@ packages/db/generated/
 # 开发库
 packages/db/prisma/*.db
 packages/db/prisma/*.db-journal
+packages/db/*.db
+packages/db/*.db-journal
 
 # go
 apps/delivery/bin/

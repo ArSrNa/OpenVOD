@@ -16,7 +16,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     const [categories, templates, media] = await Promise.all([
       db.mediaCategory.findMany({
         orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
-        select: { id: true, name: true, parentId: true, isSystem: true },
+        select: { id: true, name: true, parentId: true, isSystem: true, kind: true },
       }),
       db.transcodeTemplate.findMany({
         orderBy: { name: "asc" },
@@ -28,8 +28,8 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       }),
     ]);
     return apiJson({
-      categories: (categories as Array<{ id: string; name: string; parentId: string | null; isSystem: boolean }>).map(
-        (c) => ({ id: c.id, name: c.name, parent_id: c.parentId, is_system: c.isSystem }),
+      categories: (categories as Array<{ id: string; name: string; parentId: string | null; isSystem: boolean; kind: string }>).map(
+        (c) => ({ id: c.id, name: c.name, parent_id: c.parentId, kind: c.kind === "AUDIO" ? "AUDIO" : "VIDEO", is_system: c.isSystem }),
       ),
       templates,
       media: (media as Array<{ id: string; title: string; status: string; posterKey: string | null }>).map(

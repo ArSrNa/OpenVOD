@@ -351,6 +351,8 @@ describe("distribution policy", () => {
       allow_list: true,
       template_ids: ["t1"],
       subtitles: false,
+      lyrics: true,
+      media_types: ["VIDEO", "AUDIO"] as ("VIDEO" | "AUDIO")[],
     };
     const user = await createUser(
       {

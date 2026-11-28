@@ -25,6 +25,14 @@
           "lang": {
             "type": "string"
           },
+          "source_format": {
+            "type": "string",
+            "enum": [
+              "VTT",
+              "SRT",
+              "LRC"
+            ]
+          },
           "label": {
             "type": "string"
           },
@@ -38,6 +46,7 @@
         "required": [
           "id",
           "lang",
+          "source_format",
           "label",
           "is_default",
           "url"
@@ -70,6 +79,33 @@
         ],
         "title": "PlaybackTemplate"
       }
+    },
+    "lyrics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "is_default": {
+            "type": "boolean"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "is_default",
+          "url"
+        ],
+        "title": "PlaybackLyric"
+      }
     }
   },
   "required": [
@@ -78,7 +114,8 @@
     "expires_at",
     "template_id",
     "subtitles",
-    "templates"
+    "templates",
+    "lyrics"
   ],
   "$id": "PlaybackResponse.json",
   "title": "PlaybackResponse"

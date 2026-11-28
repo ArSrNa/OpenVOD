@@ -8,6 +8,14 @@
     "lang": {
       "type": "string"
     },
+    "source_format": {
+      "type": "string",
+      "enum": [
+        "VTT",
+        "SRT",
+        "LRC"
+      ]
+    },
     "label": {
       "type": "string"
     },
@@ -21,6 +29,7 @@
   "required": [
     "id",
     "lang",
+    "source_format",
     "label",
     "is_default",
     "url"

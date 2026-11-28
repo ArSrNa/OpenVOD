@@ -90,6 +90,7 @@ import { uploadViaXhr, UploadUnauthorizedError } from "@/lib/xhr-upload";
 import { CoverFrameCapture } from "./CoverFrameCapture";
 import { HlsPreviewPlayer } from "./HlsPreviewPlayer";
 import { SubtitleManager } from "./SubtitleManager";
+import { LyricsManager } from "./LyricsManager";
 import { useTableBodyHeight } from "./tableScroll";
 import { VideoPreviewPlayer } from "./VideoPreviewPlayer";
 import {
@@ -142,6 +143,7 @@ interface MediaCustomMetadata {
 interface MediaListItem {
   id: string;
   title: string | null;
+  mediaType?: "VIDEO" | "AUDIO";
   status: string | null;
   posterKey: string | null;
   key: string;
@@ -153,6 +155,8 @@ interface MediaListItem {
   products: MediaProduct[];
   /** 该媒资的字幕对象数（proceed/{id}/subtitles/*.vtt，spec.md §7.2） */
   subtitleCount: number;
+  /** 该媒资的 TTML 歌词轨数（ADR-0024） */
+  lyricsCount?: number;
   /** 归属分类（spec.md §8） */
   category: MediaCustomCategory | null;
   description: string | null;
@@ -258,6 +262,7 @@ interface ProbeSummary {
 interface TemplateOption {
   id: string;
   name: string;
+  kind?: "VIDEO" | "AUDIO";
   keep_original: boolean;
   encrypt: boolean;
   format: string;
@@ -405,7 +410,7 @@ function ProbeSummaryView({ probe }: { probe: ProbeSummary }) {
   );
 }
 
-export function MediaList() {
+export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDIO" } = {}) {
   const router = useRouter();
   const { message, modal } = App.useApp();
   const tableRef = useRef<HTMLDivElement>(null);
@@ -454,6 +459,7 @@ export function MediaList() {
 
   // 字幕管理（M4，spec.md §7）：多轨 VTT 的增删改查（抽屉）
   const [subtitleTarget, setSubtitleTarget] = useState<MediaListItem | null>(null);
+  const [lyricsTarget, setLyricsTarget] = useState<MediaListItem | null>(null);
 
   // 转码（M2）：**多选**模板发起 → 每个模板各入队一条 transcode_jobs，Worker 认领执行
   const [transcodeTarget, setTranscodeTarget] = useState<MediaListItem | null>(null);
@@ -532,8 +538,16 @@ export function MediaList() {
   }, [filters.categoryIds, categoryNodeList]);
 
   const visibleItems = useMemo(
-    () => sortMediaItems(filterMediaItems(items, filters, categoryScope), sort),
-    [items, filters, categoryScope, sort],
+    () =>
+      sortMediaItems(
+        filterMediaItems(
+          items.filter((item) => (item.mediaType ?? "VIDEO") === mediaType),
+          filters,
+          categoryScope,
+        ),
+        sort,
+      ),
+    [items, filters, categoryScope, sort, mediaType],
   );
 
   // 筛选 / 排序变化回到第一页，避免停在一个已被筛掉的页码上
@@ -749,7 +763,9 @@ export function MediaList() {
     setTranscodeTemplatesLoading(true);
     try {
       const data = (await fetchJson("/api/admin/templates")) as { items: TemplateOption[] };
-      const list = data.items ?? [];
+      const targetType = record.mediaType ?? "VIDEO";
+      // 只列同类型模板（ADR-0023）：音频媒资不显示视频模板，反之亦然
+      const list = (data.items ?? []).filter((t) => (t.kind ?? "VIDEO") === targetType);
       setTranscodeTemplates(list);
       // 默认勾选「默认模板」（可多选；无默认则勾首个，无模板则留空）
       const defaults = list.filter((t) => t.is_default);
@@ -1079,6 +1095,7 @@ export function MediaList() {
     items: [
       { key: "transcode", icon: <ThunderboltOutlined />, label: "转码" },
       { key: "subtitle", icon: <FontSizeOutlined />, label: "字幕管理" },
+      { key: "lyrics", icon: <FileTextOutlined />, label: "歌词管理（TTML）" },
       { key: "custom", icon: <TagsOutlined />, label: "分类、描述与标签", disabled: customLoading },
       { key: "uploadedAt", icon: <ClockCircleOutlined />, label: "修改上传时间" },
       {
@@ -1095,6 +1112,7 @@ export function MediaList() {
       if (key === "cover") setCoverTarget(record);
       else if (key === "transcode") void openTranscode(record);
       else if (key === "subtitle") setSubtitleTarget(record);
+      else if (key === "lyrics") setLyricsTarget(record);
       else if (key === "custom") void openCustomMetadata({ id: record.id, title: record.title });
       else if (key === "uploadedAt")
         openUploadedAtEditor({ id: record.id, title: record.title }, record.uploadedAt);
@@ -1464,9 +1482,9 @@ export function MediaList() {
           <Button
             type="primary"
             icon={<CloudUploadOutlined />}
-            onClick={() => router.push("/media/upload")}
+            onClick={() => router.push(mediaType === "AUDIO" ? "/audio/upload" : "/media/upload")}
           >
-            上传视频
+            {mediaType === "AUDIO" ? "上传音频" : "上传视频"}
           </Button>
           <Button icon={<ReloadOutlined />} onClick={() => void load()} loading={loading}>
             刷新
@@ -1523,7 +1541,16 @@ export function MediaList() {
           onCancel={() => setPreview(null)}
           destroyOnHidden
         >
-          <VideoPreviewPlayer src={`/api/admin/media/${preview.id}/original`} />
+          {preview.mediaType === "AUDIO" ? (
+            <audio
+              controls
+              autoPlay
+              style={{ width: "100%" }}
+              src={`/api/admin/media/${preview.id}/original`}
+            />
+          ) : (
+            <VideoPreviewPlayer src={`/api/admin/media/${preview.id}/original`} />
+          )}
           <Typography.Paragraph type="secondary" style={{ marginTop: 8, marginBottom: 0, fontSize: 12 }}>
             {preview.key} · {formatSize(preview.size)}
           </Typography.Paragraph>
@@ -1890,21 +1917,26 @@ export function MediaList() {
                   </Upload.Dragger>
                 ),
               },
-              {
-                key: "capture",
-                label: "视频截帧",
-                children: (
-                  <CoverFrameCapture
-                    src={`/api/admin/media/${coverTarget.id}/original`}
-                    uploading={coverUploading}
-                    onCapture={(blob) =>
-                      void handleCoverUpload(
-                        new File([blob], "poster.jpg", { type: "image/jpeg" }),
-                      )
-                    }
-                  />
-                ),
-              },
+              // 音频没有画面可截帧（ADR-0023）：音频页只提供手动上传封面
+              ...(mediaType === "VIDEO"
+                ? [
+                    {
+                      key: "capture",
+                      label: "视频截帧",
+                      children: (
+                        <CoverFrameCapture
+                          src={`/api/admin/media/${coverTarget.id}/original`}
+                          uploading={coverUploading}
+                          onCapture={(blob) =>
+                            void handleCoverUpload(
+                              new File([blob], "poster.jpg", { type: "image/jpeg" }),
+                            )
+                          }
+                        />
+                      ),
+                    },
+                  ]
+                : []),
             ]}
           />
         )}
@@ -1965,6 +1997,13 @@ export function MediaList() {
         mediaId={subtitleTarget?.id ?? null}
         mediaTitle={subtitleTarget?.title ?? null}
         onClose={() => setSubtitleTarget(null)}
+      />
+
+      {/* TTML 歌词轨管理（ADR-0024）：多轨按独立 ID，播放器侧由 AMLL 渲染 */}
+      <LyricsManager
+        mediaId={lyricsTarget?.id ?? null}
+        mediaTitle={lyricsTarget?.title ?? null}
+        onClose={() => setLyricsTarget(null)}
       />
 
       {/* 解密播放：HLS 直连分发端（hls.js；Safari 走原生 HLS），密钥由分发端下发后浏览器本地解密 */}

@@ -42,6 +42,31 @@ enum SubtitleStatus {
   FAILED
 }
 
+/// 字幕上传来源格式（ADR-0024）：上传时归一化为 WebVTT 存储，此字段只回显来源
+enum SubtitleSourceFormat {
+  VTT
+  SRT
+  LRC
+}
+
+/// 媒资类型（ADR-0023）：决定上传接受格式、转码模板种类、播放器形态与分发策略过滤
+enum MediaType {
+  VIDEO
+  AUDIO
+}
+
+/// 分类归属类型（ADR-0025）：每个类型一棵树、各有一个默认「其他」
+enum MediaCategoryKind {
+  VIDEO
+  AUDIO
+}
+
+/// 转码模板适用媒资类型（ADR-0023）：音频与视频模板的参数 schema 不同
+enum TemplateKind {
+  VIDEO
+  AUDIO
+}
+
 /// 转码输出格式（v1 仅 HLS，ADR-0014；选加密必须 HLS，应用层校验）
 enum TemplateFormat {
   HLS
@@ -195,6 +220,8 @@ model Media {
   id          String      @id
   title       String
   status      MediaStatus @default(UPLOADED)
+  /// 媒资类型（ADR-0023）；默认 VIDEO 保证既有数据与上传行为不变
+  mediaType   MediaType   @default(VIDEO) @map("media_type")
   sourceKey   String?     @map("source_key")
   /// ffprobe 系统元数据（ADR-0008）
   probe       Json?
@@ -221,6 +248,8 @@ model Media {
 
   category  MediaCategory?  @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   subtitles MediaSubtitle[]
+  /// TTML 歌词轨（ADR-0024）：多轨按独立 ID 区分，与字幕分开
+  lyrics    MediaLyrics[]
   /// 每媒资一份 HLS 密钥（spec.md §4.1）；一对一，重转码整行替换
   hlsKey    HlsKey?
   jobs      TranscodeJob[]
@@ -228,13 +257,16 @@ model Media {
 
   @@index([status])
   @@index([categoryId])
+  @@index([mediaType])
   @@map("media")
 }
 
-/// 媒资分类（**无限层级**邻接表，spec.md §8 / ADR-0016）：
+/// 媒资分类（**无限层级**邻接表，spec.md §8 / ADR-0016；按 kind 拆两棵树，ADR-0025）：
 /// 管理端独立模块维护（/categories）；`media.category_id` 外键引用，删除分类只置空引用、不删媒资
 model MediaCategory {
   id          String   @id @default(cuid())
+  /// 归属类型（ADR-0025）：视频 / 音频各一棵树，各自有一个系统默认「其他」
+  kind        MediaCategoryKind @default(VIDEO)
   name        String
   description String?
   parentId    String?  @map("parent_id")
@@ -249,18 +281,20 @@ model MediaCategory {
   children MediaCategory[] @relation("MediaCategoryTree")
   media    Media[]
 
-  /// 同一上级下分类名唯一（顶级 parent_id 为 NULL，MySQL / SQLite 均视 NULL 互不相等，
-  /// 故顶级重名由应用层校验兜底）
-  @@unique([parentId, name])
-  @@index([parentId])
+  /// 同一类型下、同一上级的分类名唯一（顶级 parent_id 为 NULL，MySQL / SQLite 均视 NULL 互不相等，
+  /// 故顶级重名由应用层校验兜底）。kind 进唯一键 = 两个类型下可各有「音乐」，ADR-0025
+  @@unique([kind, parentId, name])
+  @@index([kind, parentId])
   @@map("media_categories")
 }
 
-/// WebVTT 字幕轨道（ADR-0009）
+/// 字幕轨道（ADR-0009；上传 VTT/SRT/LRC 三种来源，ADR-0024 上传时统一转成 WebVTT 存储）
 model MediaSubtitle {
   id             String         @id @default(cuid())
   mediaId        String         @map("media_id")
   lang           String
+  /// 上传文件的原始格式（仅供界面回显；内容恒为 WebVTT）
+  sourceFormat   SubtitleSourceFormat @default(VTT) @map("source_format")
   label          String
   isDefault      Boolean        @default(false) @map("is_default")
   status         SubtitleStatus @default(PROCESSING)
@@ -279,6 +313,29 @@ model MediaSubtitle {
   /// 同一媒资内语言唯一（spec.md §7.1）：播放端按语言选轨无歧义
   @@unique([mediaId, lang])
   @@map("media_subtitles")
+}
+
+/// TTML 歌词轨（ADR-0024）：与字幕分开的独立实体，多轨按独立 ID 区分（不按语言），
+/// 内容原样存 TTML，由播放器侧 AMLL 解析渲染。
+model MediaLyrics {
+  id             String         @id @default(cuid())
+  mediaId        String         @map("media_id")
+  label          String
+  isDefault      Boolean        @default(false) @map("is_default")
+  status         SubtitleStatus @default(PROCESSING)
+  /// proceed/{mediaId}/lyrics/{id}.ttml
+  storageKey     String         @map("storage_key")
+  bytes          Int            @default(0)
+  /// 内容版本号：覆盖文本 +1，进入签名 URL（?v=），覆盖后旧地址由分发端 403
+  contentVersion Int            @default(1) @map("content_version")
+  createdBy      String?        @map("created_by")
+  createdAt      DateTime       @default(now()) @map("created_at")
+  updatedAt      DateTime       @updatedAt @map("updated_at")
+
+  media Media @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+
+  @@index([mediaId])
+  @@map("media_lyrics")
 }
 
 /// 转码任务队列（状态机 + lease，ADR-0008；不引入 Redis）
@@ -324,6 +381,8 @@ model TranscodeTemplate {
   id          String         @id @default(cuid())
   name        String         @unique
   description String?
+  /// 适用媒资类型（ADR-0023）：音频模板无分辨率 / 水印 / keep_original
+  kind        TemplateKind   @default(VIDEO)
   /// 保持原视频配置（不重编码，仅 HLS 封装 + 可选加密，用于只加密流程）
   keepOriginal Boolean        @default(false) @map("keep_original")
   /// 加密开关：true 走 ADR-0006 密钥管理（CEK → MK 封装 → hls_keys）

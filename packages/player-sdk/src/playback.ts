@@ -9,10 +9,10 @@ import type { ResolvedConfig } from "./config";
 import { DeliveryError, PlayerSdkError, toSdkError } from "./errors";
 import type { PlayerSdkEmitter, SdkOperation } from "./events";
 import type { AuthedRequestFn } from "./media";
-import { fetchVttText, findMatchingTrack, sanitizeSubtitles } from "./subtitles";
-import type { PlaybackRequest, PlaybackSubtitle, PlaybackTemplate } from "./types";
+import { fetchVttText, findMatchingTrack, sanitizeLyrics, sanitizeSubtitles } from "./subtitles";
+import type { PlaybackLyric, PlaybackRequest, PlaybackSubtitle, PlaybackTemplate } from "./types";
 
-export type { PlaybackSubtitle, PlaybackTemplate };
+export type { PlaybackSubtitle, PlaybackTemplate, PlaybackLyric };
 
 export interface PlayOptions {
   /** 指定模板产物（proceed/{id}/{templateId}/）；缺省 / null = 按服务端自动选择（spec.md §6.3） */
@@ -30,6 +30,7 @@ export interface AttachedPlayback {
   sid?: string;
   template_id?: string | null;
   subtitles?: PlaybackSubtitle[];
+  lyrics?: PlaybackLyric[];
   templates?: PlaybackTemplate[];
 }
 
@@ -45,6 +46,8 @@ export interface PlaybackHandle {
   /** `""` = 旧布局 */
   readonly template_id: string;
   readonly subtitles: PlaybackSubtitle[];
+  /** TTML 歌词轨（ADR-0024） */
+  readonly lyrics: PlaybackLyric[];
   readonly templates: PlaybackTemplate[];
   /** SDK 字段 */
   readonly disposed: boolean;
@@ -55,6 +58,8 @@ export interface PlaybackHandle {
   refresh(options?: { force?: boolean; signal?: AbortSignal }): Promise<PlaybackHandle>;
   /** 拉取本句柄字幕的 VTT 文本（403 bad_token 自动重签重试一次，§4.4 / §6） */
   fetchSubtitleText(track: PlaybackSubtitle, options?: { signal?: AbortSignal }): Promise<string>;
+  /** 拉取 TTML 歌词原文（SDK 不解析，交给宿主 / AMLL） */
+  fetchLyricsText(track: PlaybackLyric, options?: { signal?: AbortSignal }): Promise<string>;
   /** 停自动续签 + 本地失效（服务端无释放端点，会话按 TTL 自然过期，§4.6） */
   dispose(): void;
 }
@@ -66,6 +71,7 @@ interface HandleState {
   expires_at: string;
   template_id: string;
   subtitles: PlaybackSubtitle[];
+  lyrics: PlaybackLyric[];
   templates: PlaybackTemplate[];
   disposed: boolean;
   /** 本次会话显式请求的模板选择（null = 自动）；refresh 沿用它防止「重签回默认清晰度」 */
@@ -191,6 +197,7 @@ function normalizePlaybackResponse(mediaId: string, body: unknown): HandleState 
     expires_at: raw.expires_at,
     template_id: raw.template_id,
     subtitles: sanitizeSubtitles(raw.subtitles),
+    lyrics: sanitizeLyrics(raw.lyrics),
     templates: sanitizeTemplates(raw.templates),
     disposed: false,
     requestedTemplateId: null,
@@ -221,6 +228,9 @@ export class PlaybackHandleImpl implements PlaybackHandle {
   }
   get subtitles(): PlaybackSubtitle[] {
     return this.state.subtitles;
+  }
+  get lyrics(): PlaybackLyric[] {
+    return this.state.lyrics;
   }
   get templates(): PlaybackTemplate[] {
     return this.state.templates;
@@ -277,6 +287,29 @@ export class PlaybackHandleImpl implements PlaybackHandle {
         return await fetchVttText(this.manager.client, fresh.url, options?.signal);
       } catch (retryError) {
         if (!options?.signal?.aborted) this.manager.emitError("subtitle", retryError);
+        throw retryError;
+      }
+    }
+  }
+
+  async fetchLyricsText(track: PlaybackLyric, options?: { signal?: AbortSignal }): Promise<string> {
+    this.assertUsable();
+    try {
+      return await fetchVttText(this.manager.client, track.url, options?.signal);
+    } catch (error) {
+      const transient = error instanceof DeliveryError && error.code === "bad_token" && !options?.signal?.aborted;
+      if (!transient) {
+        if (!options?.signal?.aborted) this.manager.emitError("lyrics", error);
+        throw error;
+      }
+      // 403 bad_token → 复用会话重签 → 用新 URL 重试一次
+      try {
+        await this.manager.refresh(this, { force: true, signal: options?.signal });
+        const fresh = this.state.lyrics.find((l) => l.id === track.id);
+        if (!fresh || fresh.url === track.url || !fresh.url) throw error;
+        return await fetchVttText(this.manager.client, fresh.url, options?.signal);
+      } catch (retryError) {
+        if (!options?.signal?.aborted) this.manager.emitError("lyrics", retryError);
         throw retryError;
       }
     }
@@ -379,6 +412,7 @@ export class PlaybackManager {
       expires_at: descriptor.expires_at ?? "",
       template_id: descriptor.template_id ?? "",
       subtitles: sanitizeSubtitles(descriptor.subtitles),
+      lyrics: sanitizeLyrics(descriptor.lyrics),
       templates: sanitizeTemplates(descriptor.templates),
       disposed: false,
       requestedTemplateId: descriptor.template_id ?? null,
@@ -440,6 +474,17 @@ export class PlaybackManager {
   }
 
   /** 按轨道定位所属句柄（sdk.fetchSubtitleText 便利入口用；匹配不到返回 null） */
+  findByLyricsTrack(track: PlaybackLyric): PlaybackHandleImpl | null {
+    let byId: PlaybackHandleImpl | null = null;
+    for (const entry of this.entries.values()) {
+      const handle = entry.handle;
+      if (!handle || handle.disposed) continue;
+      if (handle.lyrics.some((l) => l.id === track.id && l.url === track.url)) return handle;
+      if (!byId && handle.lyrics.some((l) => l.id === track.id)) byId = handle;
+    }
+    return byId;
+  }
+
   findByTrack(track: PlaybackSubtitle): PlaybackHandleImpl | null {
     let byId: PlaybackHandleImpl | null = null;
     for (const entry of this.entries.values()) {

@@ -4,17 +4,45 @@
 // 浏览器请求的分发端地址必须变成同源 `/api/delivery` 路径；公网对象存储分片保持直连（字节不过 player 进程）。
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 
-import { DELIVERY_PROXY_PREFIX, rewritePlaylist, rewritePlayResponse, toProxyPath } from "../src/lib/delivery-server";
+import {
+  DELIVERY_PROXY_PREFIX,
+  deliveryBaseUrl,
+  rewritePlaylist,
+  rewritePlayResponse,
+  toProxyPath,
+} from "../src/lib/delivery-server";
 
-const original = process.env.DELIVERY_BASE_URL;
+const originalBase = process.env.DELIVERY_BASE_URL;
+const originalListen = process.env.DELIVERY_LISTEN;
 
 beforeEach(() => {
   process.env.DELIVERY_BASE_URL = "http://127.0.0.1:9000";
+  delete process.env.DELIVERY_LISTEN;
 });
 
 afterEach(() => {
-  if (original === undefined) delete process.env.DELIVERY_BASE_URL;
-  else process.env.DELIVERY_BASE_URL = original;
+  if (originalBase === undefined) delete process.env.DELIVERY_BASE_URL;
+  else process.env.DELIVERY_BASE_URL = originalBase;
+  if (originalListen === undefined) delete process.env.DELIVERY_LISTEN;
+  else process.env.DELIVERY_LISTEN = originalListen;
+});
+
+describe("deliveryBaseUrl", () => {
+  test("显式配置优先", () => {
+    process.env.DELIVERY_BASE_URL = "  https://delivery.example.com/  ";
+    expect(deliveryBaseUrl()).toBe("https://delivery.example.com");
+  });
+
+  test("未配置时跟随 DELIVERY_LISTEN 的端口（CNB 上 admin 占 9000、delivery 在 9001）", () => {
+    delete process.env.DELIVERY_BASE_URL;
+    process.env.DELIVERY_LISTEN = ":9001";
+    expect(deliveryBaseUrl()).toBe("http://127.0.0.1:9001");
+  });
+
+  test("两处都未配置时回退 9000", () => {
+    delete process.env.DELIVERY_BASE_URL;
+    expect(deliveryBaseUrl()).toBe("http://127.0.0.1:9000");
+  });
 });
 
 describe("toProxyPath", () => {

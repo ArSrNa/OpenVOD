@@ -1044,7 +1044,7 @@ t = ⌊(now + ttl) / ttl⌋ · ttl + ttl           # V：过期时刻；不论�
 | 变量 | 必填 | 默认 | 说明 |
 |---|---|---|---|
 | `PLAYER_PORT` | 否 | `3100` | dev / start 端口（`dev.ts` 与 compose 复用） |
-| `DELIVERY_BASE_URL` | 否 | `http://127.0.0.1:9000` | **服务端**调分发端的地址（容器内视角）：login / media / play / 清单 / 密钥 / 字幕全部经 `/api/delivery` 代理（§11.9），**浏览器不直连分发端** |
+| `DELIVERY_BASE_URL` | 否 | 按 `DELIVERY_LISTEN` 端口推导（未设则 `http://127.0.0.1:9000`） | **服务端**调分发端的地址（容器内视角）：login / media / play / 清单 / 密钥 / 字幕全部经 `/api/delivery` 代理（§11.9），**浏览器不直连分发端**。CNB 工作区 `ADMIN_PORT=9000` / `DELIVERY_LISTEN=:9001` 时应显式设为 `http://localhost:9001`，否则代理会打到管理端返回 404 |
 | `PLAYER_PREVIEW_USERNAME` | 是 | 空 | 预览播放账号（`bootstrap-playback.ts` 创建）；缺省回退 `DELIVERY_PREVIEW_USERNAME` |
 | `PLAYER_PREVIEW_PASSWORD` | 是 | 空 | 预览播放账号口令；缺省回退 `DELIVERY_PREVIEW_PASSWORD` |
 

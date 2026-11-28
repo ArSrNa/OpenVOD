@@ -71,13 +71,21 @@ export class HttpClient {
   /**
    * 组装请求 URL：
    *   - 绝对 http(s)（分发端直连形态）原样使用；
-   *   - **根相对路径**（`/api/...`，宿主自建同源代理时 play 响应会这样下发，如 `apps/player` 的
-   *     `/api/delivery`）按 `baseUrl` 的**源站**解析，而不是与 baseUrl 的路径段拼接；
-   *   - 其余相对路径（`v1/...`，SDK 内部端点）沿用 baseUrl 拼接语义。
+   *   - 已带 baseUrl 路径段的根相对路径（宿主同源代理下发的 `/api/delivery/v1/...`）按**源站**解析，
+   *     避免重复拼接代理前缀；
+   *   - SDK 内部业务端点（`/v1/media` 等）与 baseUrl 的**路径段**拼接，不能按源站解析吃掉前缀——
+   *     `apps/player` 的 baseUrl 是 `https://<host>/api/delivery`，按源站解析会变成 `https://<host>/v1/media`，
+   *     打到 player 自己的 Next.js 路由并返回 404。
    */
   private absoluteUrl(url: string): string {
     if (/^https?:\/\//i.test(url)) return url;
-    if (url.startsWith("/")) return new URL(url, this.cfg.baseUrl).toString();
+    if (url.startsWith("/")) {
+      const base = new URL(this.cfg.baseUrl);
+      const basePath = base.pathname.replace(/\/+$/, "");
+      if (basePath && (url === basePath || url.startsWith(`${basePath}/`))) {
+        return new URL(url, base.origin).toString();
+      }
+    }
     return `${this.cfg.baseUrl}${url}`;
   }
 

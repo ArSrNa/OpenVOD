@@ -34,6 +34,7 @@ function makeTemplate(
     id,
     name: over.name ?? `模板 ${id}`,
     description: null,
+    kind: "VIDEO",
     keep_original: over.keep_original ?? false,
     encrypt: over.encrypt ?? false,
     format: (over.format ?? "HLS") as Template["format"],

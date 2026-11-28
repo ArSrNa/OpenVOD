@@ -3,8 +3,9 @@
 // 三维度均不低于源 → 跳过；全档跳过由 Worker 走 compileSourceMatched 兜底出片。
 import { describe, expect, test } from "bun:test";
 import { INPUT_RW_TIMEOUT_US } from "../src/ffmpeg-input";
-import { buildKeyInfoFile } from "../src/index";
+import { buildKeyInfoFile, buildMasterPlaylist } from "../src/index";
 import {
+  compileAudioVariant,
   compileKeepOriginal,
   compileSourceMatched,
   compileTemplate,
@@ -639,5 +640,66 @@ describe("网络读超时（-rw_timeout）", () => {
       >[2],
     );
     expect(allInputsGuarded(plan.argv!)).toBe(true);
+  });
+});
+
+// ---- 音频-only HLS 编译（ADR-0023） ----
+
+describe("compileAudioVariant", () => {
+  test("单档 AAC：-vn + 第一音轨 + 码率 / 采样率 / 声道 + 可选加密", () => {
+    const plan = compileAudioVariant({
+      rawParams: { codec: "aac", bitrate_kbps: 128, sample_rate: 44100, channels: 2 },
+      input: "/tmp/in.mp3",
+      outDir: "/tmp/out/audio",
+      keyInfoPath: "/tmp/jobs/1/key_info",
+      hlsTimeSec: 6,
+    });
+    expect(plan.name).toBe("audio");
+    expect(plan.skipped).toBe(false);
+    expect(plan.width).toBe(0);
+    expect(plan.height).toBe(0);
+    const argv = plan.argv ?? [];
+    expect(argv).toContain("-vn");
+    expect(argv.join(" ")).toContain("-map 0:a:0");
+    expect(argv.join(" ")).toContain("-c:a aac");
+    expect(argv.join(" ")).toContain("-b:a 128k");
+    expect(argv.join(" ")).toContain("-ar 44100");
+    expect(argv.join(" ")).toContain("-ac 2");
+    expect(argv.join(" ")).toContain("-hls_key_info_file /tmp/jobs/1/key_info");
+    expect(argv[argv.length - 1]).toBe("/tmp/out/audio/index.m3u8");
+  });
+
+  test("省采样率 / 声道时不写 -ar / -ac；不加密时不写 key_info", () => {
+    const plan = compileAudioVariant({
+      rawParams: { codec: "aac", bitrate_kbps: 96 },
+      input: "/tmp/in.m4a",
+      outDir: "/tmp/out/audio",
+    });
+    const line = (plan.argv ?? []).join(" ");
+    expect(line).not.toContain("-ar ");
+    expect(line).not.toContain("-ac ");
+    expect(line).not.toContain("hls_key_info_file");
+  });
+
+  test("脏参数 → TemplateCompileError（不静默产出坏片）", () => {
+    expect(() =>
+      compileAudioVariant({ rawParams: { codec: "mp3", bitrate_kbps: 128 }, input: "i", outDir: "o" }),
+    ).toThrow(TemplateCompileError);
+  });
+});
+
+describe("buildMasterPlaylist 音频模式（ADR-0023）", () => {
+  const entries = [{ name: "audio", width: 0, height: 0, videoBitrateK: 128, audioBitrateK: 128 }];
+
+  test("音频主清单不带 RESOLUTION，BANDWIDTH 取音频码率", () => {
+    const text = buildMasterPlaylist(entries, { mediaId: "1234", audioOnly: true });
+    expect(text).toContain("#EXT-X-STREAM-INF:BANDWIDTH=128000,NAME=\"audio\"");
+    expect(text).not.toContain("RESOLUTION=");
+    expect(text).toContain("audio/index.m3u8");
+  });
+
+  test("视频主清单仍带 RESOLUTION 且带宽为视频+音频", () => {
+    const text = buildMasterPlaylist([{ ...entries[0], width: 1920, height: 1080 }], { mediaId: "1234" });
+    expect(text).toContain("BANDWIDTH=256000,RESOLUTION=1920x1080");
   });
 });

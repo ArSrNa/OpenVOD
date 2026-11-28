@@ -35,10 +35,12 @@ interface PlayerStageProps {
   onDiagnostic?: (message: string) => void;
   /** 递增该值强制重建播放器（「重新播放」：token / URL 未变时也要重载，spec.md §11.4） */
   reloadToken?: number;
+  /** 音频媒资（ADR-0023）：纯音频 HLS 无画面，隐藏画面区、只保留控制条 */
+  audioOnly?: boolean;
 }
 
 export const PlayerStage = forwardRef<HTMLVideoElement, PlayerStageProps>(function PlayerStage(
-  { src, subtitles, onLoadedMetadata, onDiagnostic, reloadToken = 0 },
+  { src, subtitles, onLoadedMetadata, onDiagnostic, reloadToken = 0, audioOnly = false },
   ref,
 ) {
   const onDiagnosticRef = useRef(onDiagnostic);
@@ -69,7 +71,7 @@ export const PlayerStage = forwardRef<HTMLVideoElement, PlayerStageProps>(functi
 
   return (
     <VideoPlayer>
-      <VideoSkin style={SKIN_STYLE}>
+      <VideoSkin style={audioOnly ? { ...SKIN_STYLE, aspectRatio: "auto", height: 96, maxHeight: 96 } : SKIN_STYLE}>
         <HlsJsVideo
           // key 含 src 与 reloadToken：换源 / 重新播放即重建媒体元素（受控 src 变更与 key 重建
           // 两种换源方式 spec.md §11.5 均接受；重建可保证 hls.js 内部状态彻底重置）

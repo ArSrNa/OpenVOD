@@ -27,6 +27,7 @@ export type SdkOperation =
   | "refresh"
   | "switch_template"
   | "subtitle"
+  | "lyrics"
   | "auto_refresh";
 
 export type PlayerSdkEventListener = (event: PlayerSdkEvent) => void;

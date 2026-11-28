@@ -40,8 +40,10 @@ import {
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { cuesToTtml } from "@/lib/lyrics-ttml";
 import { fetchSubtitleVtt } from "@/lib/subtitle-client";
 import { parseVttDocument } from "@/lib/vtt-cues";
+import { AmLyricsPreview } from "./AmLyricsPreview";
 import { SubtitleContentEditor } from "./SubtitleContentEditor";
 import { useTableBodyHeight } from "./tableScroll";
 import { VideoPreviewPlayer } from "./VideoPreviewPlayer";
@@ -105,6 +107,8 @@ async function sendVtt(method: "POST" | "PUT", url: string, file: File): Promise
 export interface SubtitleTracksPanelProps {
   mediaId: string;
   mediaTitle: string | null;
+  /** 媒资类型：音频预览无人画面，改用 am-lyrics 逐行展示（ADR-0024）；缺省按视频处理 */
+  mediaType?: "VIDEO" | "AUDIO";
   /** 列表变化回调（页面侧据此刷新媒资字幕数等） */
   onChanged?: () => void;
 }
@@ -113,7 +117,12 @@ export interface SubtitleTracksPanelProps {
  * 字幕轨道面板：工具栏（上传 / 刷新）+ 轨道表格 + 上传 / 编辑弹窗。
  * 页面（/subtitles）与媒资页抽屉共用；`key={mediaId}` 切换媒资时整块重挂载。
  */
-export function SubtitleTracksPanel({ mediaId, mediaTitle, onChanged }: SubtitleTracksPanelProps) {
+export function SubtitleTracksPanel({
+  mediaId,
+  mediaTitle,
+  mediaType = "VIDEO",
+  onChanged,
+}: SubtitleTracksPanelProps) {
   const { message, modal } = App.useApp();
   const tableRef = useRef<HTMLDivElement>(null);
   const bodyHeight = useTableBodyHeight(tableRef);
@@ -134,6 +143,9 @@ export function SubtitleTracksPanel({ mediaId, mediaTitle, onChanged }: Subtitle
   const [preview, setPreview] = useState<SubtitleTrack | null>(null);
   // 预览时间轴的条目（随预览一起取该轨道 VTT 解析；取不到时时间轴只有标尺与游标）
   const [previewCues, setPreviewCues] = useState<PreviewTimelineCue[]>([]);
+  // 音频预览：VTT 条目转行级 TTML 交给 am-lyrics（逐行，不做逐字高亮）
+  const [previewTtml, setPreviewTtml] = useState<string | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
 
   // 字幕文本编辑弹窗（spec.md §7.6）
   const [contentTarget, setContentTarget] = useState<SubtitleTrack | null>(null);
@@ -166,14 +178,25 @@ export function SubtitleTracksPanel({ mediaId, mediaTitle, onChanged }: Subtitle
       const seq = (previewSeq.current += 1);
       setPreview(track);
       setPreviewCues([]);
+      setPreviewTtml(null);
+      setPreviewError(null);
       try {
         const doc = parseVttDocument(await fetchSubtitleVtt(mediaId, track.id));
-        if (previewSeq.current === seq) setPreviewCues(doc.cues);
-      } catch {
-        // 字幕取不到时播放器仍可预览原视频（<track> 自己会报错）；时间轴退化为空
+        if (previewSeq.current !== seq) return;
+        setPreviewCues(doc.cues);
+        // 音频没有画面：普通字幕转行级 TTML，走 am-lyrics 逐行滚动
+        if (mediaType === "AUDIO") {
+          const ttml = cuesToTtml(doc.cues);
+          if (ttml) setPreviewTtml(ttml);
+          else setPreviewError("该字幕没有可展示的条目");
+        }
+      } catch (e) {
+        if (previewSeq.current !== seq) return;
+        // 视频预览时字幕取不到不影响播放（<track> 自己会报错）；音频没有字幕就只剩播放器
+        if (mediaType === "AUDIO") setPreviewError(e instanceof Error ? e.message : "字幕文本读取失败");
       }
     },
-    [mediaId],
+    [mediaId, mediaType],
   );
 
   // ---- 上传（POST，spec.md §7.4） ----
@@ -490,8 +513,8 @@ export function SubtitleTracksPanel({ mediaId, mediaTitle, onChanged }: Subtitle
         字幕位置：<Typography.Text code>proceed/{mediaId}/subtitles/&#123;trackId&#125;.vtt</Typography.Text>
       </Typography.Paragraph>
 
-      {/* 字幕预览（spec.md §7.6）：播放 original 原视频，并挂上该轨道的 WebVTT（Video.js 原生 <track>）。
-          与媒资预览同源（GET /media/{id}/original，支持 Range 拖动），字幕文本走
+      {/* 字幕预览（spec.md §7.6）：视频 = original 原片 + WebVTT（Video.js 原生 <track>）；
+          音频 = original 音频 + 行级 TTML（am-lyrics 逐行滚动）。字幕文本走
           GET /media/{id}/subtitles/{trackId}/content（no-store，编辑后重新打开即最新）。 */}
       <Modal
         open={preview !== null}
@@ -501,20 +524,28 @@ export function SubtitleTracksPanel({ mediaId, mediaTitle, onChanged }: Subtitle
         onCancel={() => setPreview(null)}
         destroyOnHidden
       >
-        {preview && (
-          <VideoPreviewPlayer
-            src={`/api/admin/media/${mediaId}/original`}
-            cues={previewCues}
-            subtitles={[
-              {
-                src: `/api/admin/media/${mediaId}/subtitles/${preview.id}/content`,
-                lang: preview.lang,
-                label: preview.label,
-                default: true,
-              },
-            ]}
-          />
-        )}
+        {preview &&
+          (mediaType === "AUDIO" ? (
+            // 音频：原片 + 行级 TTML（am-lyrics 逐行滚动，不逐字）
+            <AmLyricsPreview
+              src={`/api/admin/media/${mediaId}/original`}
+              ttml={previewTtml}
+              error={previewError}
+            />
+          ) : (
+            <VideoPreviewPlayer
+              src={`/api/admin/media/${mediaId}/original`}
+              cues={previewCues}
+              subtitles={[
+                {
+                  src: `/api/admin/media/${mediaId}/subtitles/${preview.id}/content`,
+                  lang: preview.lang,
+                  label: preview.label,
+                  default: true,
+                },
+              ]}
+            />
+          ))}
       </Modal>
 
       {/* 字幕文本编辑（spec.md §7.6）：按条目改时间轴与正文，保存即就地覆盖同一对象 */}
@@ -649,11 +680,13 @@ export interface SubtitleManagerProps {
   /** 目标媒资；null = 抽屉关闭 */
   mediaId: string | null;
   mediaTitle: string | null;
+  /** 音频预览改走 am-lyrics（逐行），缺省按视频处理 */
+  mediaType?: "VIDEO" | "AUDIO";
   onClose: () => void;
 }
 
 /** 媒资页「更多 → 字幕管理」抽屉：轨道面板的抽屉壳（spec.md §7.6） */
-export function SubtitleManager({ mediaId, mediaTitle, onClose }: SubtitleManagerProps) {
+export function SubtitleManager({ mediaId, mediaTitle, mediaType, onClose }: SubtitleManagerProps) {
   return (
     <Drawer
       open={mediaId !== null}
@@ -663,7 +696,12 @@ export function SubtitleManager({ mediaId, mediaTitle, onClose }: SubtitleManage
       destroyOnHidden
     >
       {mediaId ? (
-        <SubtitleTracksPanel key={mediaId} mediaId={mediaId} mediaTitle={mediaTitle} />
+        <SubtitleTracksPanel
+          key={mediaId}
+          mediaId={mediaId}
+          mediaTitle={mediaTitle}
+          mediaType={mediaType}
+        />
       ) : null}
     </Drawer>
   );

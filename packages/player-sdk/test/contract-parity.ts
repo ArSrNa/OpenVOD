@@ -8,6 +8,7 @@ import type {
   MediaDetail as ContractMediaDetail,
   MediaListItem as ContractMediaListItem,
   PageResponse as ContractPageResponse,
+  PlaybackLyricsDTO as ContractPlaybackLyricsDTO,
   PlaybackRequest as ContractPlaybackRequest,
   PlaybackSubtitleDTO as ContractPlaybackSubtitleDTO,
   PlaybackTemplateDTO as ContractPlaybackTemplateDTO,
@@ -19,6 +20,7 @@ import type {
   MediaDetail,
   MediaListItem,
   MediaPage,
+  PlaybackLyric,
   PlaybackRequest,
   PlaybackSubtitle,
   PlaybackTemplate,
@@ -33,5 +35,6 @@ type _MediaListItem = Expect<SameShape<MediaListItem, z.infer<typeof ContractMed
 type _MediaDetail = Expect<SameShape<MediaDetail, z.infer<typeof ContractMediaDetail>>>;
 type _MediaPage = Expect<SameShape<MediaPage, z.infer<typeof ContractPageResponse>>>;
 type _PlaybackSubtitle = Expect<SameShape<PlaybackSubtitle, z.infer<typeof ContractPlaybackSubtitleDTO>>>;
+type _PlaybackLyric = Expect<SameShape<PlaybackLyric, z.infer<typeof ContractPlaybackLyricsDTO>>>;
 type _PlaybackTemplate = Expect<SameShape<PlaybackTemplate, z.infer<typeof ContractPlaybackTemplateDTO>>>;
 type _PlaybackRequest = Expect<SameShape<PlaybackRequest, z.infer<typeof ContractPlaybackRequest>>>;

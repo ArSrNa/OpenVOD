@@ -29,6 +29,7 @@ var sqliteDDL = []string{
 		id TEXT NOT NULL PRIMARY KEY,
 		title TEXT NOT NULL,
 		status TEXT NOT NULL,
+		media_type TEXT NOT NULL DEFAULT 'VIDEO',
 		category_id TEXT,
 		probe JSONB,
 		custom_data JSONB,

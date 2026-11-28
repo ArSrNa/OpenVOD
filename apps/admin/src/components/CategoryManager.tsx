@@ -15,6 +15,7 @@ import { ProCard } from "@ant-design/pro-components";
 import {
   App,
   Button,
+  Segmented,
   Form,
   Input,
   InputNumber,
@@ -35,6 +36,7 @@ import { useTableBodyHeight } from "./tableScroll";
 /** 与 contracts MediaCategoryDTO 对应的客户端形状（扁平列表，层级由 parent_id 表达） */
 interface CategoryItem {
   id: string;
+  kind: "VIDEO" | "AUDIO";
   name: string;
   description: string | null;
   parent_id: string | null;
@@ -54,6 +56,7 @@ interface CategoryTreeRow extends CategoryItem {
 }
 
 interface CategoryFormValues {
+  kind: "VIDEO" | "AUDIO";
   name: string;
   description?: string;
   /** undefined = 顶级（服务端 null） */
@@ -105,6 +108,7 @@ export function CategoryManager() {
   const bodyHeight = useTableBodyHeight(tableRef);
 
   const [items, setItems] = useState<CategoryItem[]>([]);
+  const [kind, setKind] = useState<"VIDEO" | "AUDIO">("VIDEO");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [expandedRowKeys, setExpandedRowKeys] = useState<Key[]>([]);
@@ -118,7 +122,7 @@ export function CategoryManager() {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch("/api/admin/categories", { cache: "no-store" });
+      const res = await fetch(`/api/admin/categories?kind=${kind}`, { cache: "no-store" });
       if (res.status === 401) {
         window.location.href = "/login";
         return;
@@ -133,7 +137,7 @@ export function CategoryManager() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [kind]);
 
   useEffect(() => {
     void load();
@@ -165,6 +169,7 @@ export function CategoryManager() {
   const openCreate = (parent: CategoryItem | null) => {
     setEditing(null);
     form.setFieldsValue({
+      kind,
       name: "",
       description: "",
       parent_id: parent?.id ?? "",
@@ -176,6 +181,7 @@ export function CategoryManager() {
   const openEdit = (item: CategoryItem) => {
     setEditing(item);
     form.setFieldsValue({
+      kind: item.kind,
       name: item.name,
       description: item.description ?? "",
       parent_id: item.parent_id ?? "",
@@ -189,6 +195,7 @@ export function CategoryManager() {
       const values = await form.validateFields();
       setSaving(true);
       const body = {
+        kind: editing ? editing.kind : values.kind,
         name: values.name,
         description: values.description?.trim() ? values.description.trim() : null,
         parent_id: values.parent_id ? values.parent_id : null,
@@ -317,7 +324,15 @@ export function CategoryManager() {
       subTitle={`共 ${items.length} 个分类`}
       bordered={false}
       extra={
-        <Space>
+        <Space wrap>
+          <Segmented
+            value={kind}
+            options={[
+              { label: "视频分类", value: "VIDEO" },
+              { label: "音频分类", value: "AUDIO" },
+            ]}
+            onChange={(v) => setKind(v as "VIDEO" | "AUDIO")}
+          />
           <Button type="primary" icon={<PlusOutlined />} onClick={() => openCreate(null)}>
             新建顶级分类
           </Button>
@@ -367,6 +382,15 @@ export function CategoryManager() {
         destroyOnHidden
       >
         <Form form={form} layout="vertical" style={{ marginTop: 8 }}>
+          <Form.Item name="kind" label="媒资类型" extra="分类仅对同类型媒资可见；创建后不可修改">
+            <Segmented
+              disabled={!!editing}
+              options={[
+                { label: "视频", value: "VIDEO" },
+                { label: "音频", value: "AUDIO" },
+              ]}
+            />
+          </Form.Item>
           <Form.Item
             name="parent_id"
             label="上级分类"

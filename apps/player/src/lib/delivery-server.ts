@@ -14,14 +14,22 @@
 
 import { envValue, stripQuotes } from "./env";
 
-const DEFAULT_DELIVERY_BASE_URL = "http://127.0.0.1:9000";
+const DEFAULT_DELIVERY_PORT = "9000";
 
 /** 浏览器同源代理前缀（SDK baseUrl 与清单内改写后的 URL 都指向它） */
 export const DELIVERY_PROXY_PREFIX = "/api/delivery";
 
 /** 服务端视角的分发端地址（容器内 127.0.0.1 = 容器自身，部署时按需覆盖） */
 export function deliveryBaseUrl(): string {
-  return (envValue(process.env.DELIVERY_BASE_URL) || DEFAULT_DELIVERY_BASE_URL).replace(/\/+$/, "");
+  const explicit = envValue(process.env.DELIVERY_BASE_URL);
+  if (explicit) return explicit.replace(/\/+$/, "");
+
+  // 未显式配置时跟随分发端监听端口（dev.ts / compose 里 player 与 delivery 同处一个进程命名空间）。
+  // 不能写死 9000：CNB 工作区常把 ADMIN_PORT 改到 9000、DELIVERY_LISTEN 改到 :9001，
+  // 写死会让 /api/delivery 代理打到管理端，拿到 Next.js 的 404 HTML，SDK 归类为 internal。
+  const listen = envValue(process.env.DELIVERY_LISTEN);
+  const port = /(\d+)$/.exec(listen)?.[1] ?? DEFAULT_DELIVERY_PORT;
+  return `http://127.0.0.1:${port}`;
 }
 
 /** 预览账号：优先 PLAYER_PREVIEW_*，缺省回退管理端预览账号 DELIVERY_PREVIEW_*（spec.md §11.2） */
@@ -45,9 +53,9 @@ function isBrowserUnreachable(hostname: string): boolean {
   return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
 }
 
-/** 分发端播放链路路径（清单 / 密钥 / 字幕）：无论域名是否公网都经代理，避免依赖 `DELIVERY_CORS_ORIGINS` */
+/** 分发端播放链路路径（清单 / 密钥 / 字幕 / 歌词）：无论域名是否公网都经代理，避免依赖 `DELIVERY_CORS_ORIGINS` */
 function isDeliveryPlaybackPath(pathname: string): boolean {
-  return /^\/v1\/media\/[^/]+\/(manifest\/|key$|subtitles\/)/.test(pathname);
+  return /^\/v1\/media\/[^/]+\/(manifest\/|key$|subtitles\/|lyrics\/)/.test(pathname);
 }
 
 /**
@@ -90,7 +98,18 @@ export function rewritePlaylist(text: string): string {
     .join("\n");
 }
 
-/** `POST /v1/media/{id}/play` 响应改写：`manifest_url` 与 `subtitles[].url` 转同源代理路径 */
+/** 播放响应里的轨道 URL（字幕 / 歌词）统一转同源代理路径 */
+function rewriteTrackUrls(value: unknown): unknown {
+  if (!Array.isArray(value)) return value;
+  return value.map((item) => {
+    if (!item || typeof item !== "object") return item;
+    const track = item as Record<string, unknown>;
+    if (typeof track.url !== "string") return item;
+    return { ...track, url: toProxyPath(track.url) ?? track.url };
+  });
+}
+
+/** `POST /v1/media/{id}/play` 响应改写：`manifest_url`、字幕 / 歌词轨 URL 转同源代理路径 */
 export function rewritePlayResponse<T>(body: T): T {
   if (!body || typeof body !== "object" || Array.isArray(body)) return body;
   const raw = body as Record<string, unknown>;
@@ -98,13 +117,7 @@ export function rewritePlayResponse<T>(body: T): T {
   if (typeof raw.manifest_url === "string") {
     out.manifest_url = toProxyPath(raw.manifest_url) ?? raw.manifest_url;
   }
-  if (Array.isArray(raw.subtitles)) {
-    out.subtitles = raw.subtitles.map((item) => {
-      if (!item || typeof item !== "object") return item;
-      const track = item as Record<string, unknown>;
-      if (typeof track.url !== "string") return item;
-      return { ...track, url: toProxyPath(track.url) ?? track.url };
-    });
-  }
+  if (Array.isArray(raw.subtitles)) out.subtitles = rewriteTrackUrls(raw.subtitles);
+  if (Array.isArray(raw.lyrics)) out.lyrics = rewriteTrackUrls(raw.lyrics);
   return out as T;
 }

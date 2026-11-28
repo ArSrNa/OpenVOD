@@ -8,6 +8,13 @@
     "title": {
       "type": "string"
     },
+    "media_type": {
+      "type": "string",
+      "enum": [
+        "VIDEO",
+        "AUDIO"
+      ]
+    },
     "poster_url": {
       "type": [
         "string",
@@ -44,6 +51,7 @@
   "required": [
     "id",
     "title",
+    "media_type",
     "poster_url",
     "duration_ms",
     "custom"

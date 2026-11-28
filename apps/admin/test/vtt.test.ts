@@ -8,7 +8,10 @@ import { describe, expect, it } from "bun:test";
 import { SUBTITLE_MAX_BYTES } from "@openvod/shared";
 import {
   VttError,
+  convertLrcToVtt,
   convertSrtToVtt,
+  detectSourceFormat,
+  looksLikeLrc,
   looksLikeSrt,
   normalizeSubtitleLabel,
   normalizeSubtitleLang,
@@ -171,5 +174,40 @@ describe("SRT 自动转换", () => {
     const msg = expectVttError(() => toVttText(enc("hello\nworld\n")));
     expect(msg).toContain("WEBVTT");
     expect(msg).toContain(".srt");
+  });
+});
+// ---- LRC → VTT（ADR-0024） ----
+
+describe("LRC 支持", () => {
+  it("looksLikeLrc：识别 [mm:ss.xx] 时间标签", () => {
+    expect(looksLikeLrc("[00:12.34]第一句\n[00:15.00]第二句")).toBe(true);
+    expect(looksLikeLrc("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nhi")).toBe(false);
+  });
+
+  it("convertLrcToVtt：逐行时间标签转为 cue，结束时间取下一行起点", () => {
+    const vtt = convertLrcToVtt("[00:01.00]第一句\n[00:03.50]第二句");
+    expect(vtt.startsWith("WEBVTT")).toBe(true);
+    expect(vtt).toContain("00:00:01.000 --> 00:00:03.500");
+    expect(vtt).toContain("第一句");
+    expect(vtt).toContain("第二句");
+  });
+
+  it("convertLrcToVtt：同一行多个时间标签拆分，毫秒按右补零解析", () => {
+    const vtt = convertLrcToVtt("[00:01.5][00:02.25]副歌");
+    expect(vtt).toContain("00:00:01.500");
+    expect(vtt).toContain("00:00:02.250");
+  });
+
+  it("toVttText：LRC 字节流自动识别并转换为合法 VTT", () => {
+    const text = toVttText(enc("[00:02.00]你好\n[00:04.00]世界"));
+    expect(text.startsWith("WEBVTT")).toBe(true);
+    expect(text).toContain("你好");
+    expect(text).not.toContain("[00:02.00]");
+  });
+
+  it("detectSourceFormat：VTT / SRT / LRC 分别识别", () => {
+    expect(detectSourceFormat(enc("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nhi"))).toBe("vtt");
+    expect(detectSourceFormat(enc("1\n00:00:01,000 --> 00:00:02,000\nhi"))).toBe("srt");
+    expect(detectSourceFormat(enc("[00:01.00]hi"))).toBe("lrc");
   });
 });

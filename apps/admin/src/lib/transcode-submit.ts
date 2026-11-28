@@ -34,6 +34,7 @@ export interface SubmitJobRow {
   templateSnapshot: {
     template_id: string;
     name: string;
+    kind: "VIDEO" | "AUDIO";
     keep_original: boolean;
     encrypt: boolean;
     format: string;
@@ -46,7 +47,7 @@ export interface SubmitTranscodeDeps {
   /** 校验媒资 ID 合法性（非法应抛带 code/status 的业务错误） */
   assertMediaId(mediaId: string): string;
   /** 取媒资（不存在返回 null） */
-  findMedia(mediaId: string): Promise<{ id: string; sourceKey: string | null } | null>;
+  findMedia(mediaId: string): Promise<{ id: string; sourceKey: string | null; mediaType?: string } | null>;
   /** 解析 original 键（DB 优先 / 存储兜底） */
   resolveOriginalKey(mediaId: string): Promise<string | null>;
   /** 取模板（不存在应抛带 code/status 的业务错误） */
@@ -82,6 +83,7 @@ export function snapshotOf(
   return {
     template_id: template.id,
     name: template.name,
+    kind: template.kind,
     keep_original: template.keep_original,
     encrypt: template.encrypt,
     format: template.format,
@@ -171,8 +173,16 @@ export async function submitTranscodeWithDeps(
   // 逐个模板取回并校验非法组合（ADR-0014：模板保存与任务发起各拦一次）——任一非法则整批拒绝
   const templates: Array<z.infer<typeof TranscodeTemplateDTO>> = [];
   const snapshots: Array<SubmitJobRow["templateSnapshot"]> = [];
+  const mediaType = media.mediaType === "AUDIO" ? "AUDIO" : "VIDEO";
   for (const templateId of templateIds) {
     const template = await deps.getTemplate(templateId).catch((e) => rethrowBusiness(e));
+    if (template.kind !== mediaType) {
+      throw new TranscodeSubmitError(
+        "bad_request",
+        `模板「${template.name}」适用于${template.kind === "AUDIO" ? "音频" : "视频"}，与当前媒资类型不符`,
+        400,
+      );
+    }
     const snapshot = await snapshotForTemplate(template, deps.getWatermark).catch((e) => rethrowBusiness(e));
     templates.push(template);
     snapshots.push(snapshot);

@@ -9,6 +9,7 @@ import { getDb } from "@openvod/db";
 import { ffprobeJSON, summarizeProbe, type ProbeSummary } from "@openvod/transcode";
 import { STORAGE_KEYS } from "@openvod/shared";
 import { getStorage } from "./storage";
+import { extractEmbeddedCover, hasEmbeddedArtwork } from "./cover-extract";
 import { MediaError, assertMediaId, resolveOriginalKey } from "./media";
 import { runAutoMetadata, type AutoMetadataOutcome } from "./probe-auto";
 import { FFPROBE_HINT, probeFFprobeAvailability } from "./ffprobe-env";
@@ -45,6 +46,10 @@ export async function generateMetadata(id: string): Promise<GenerateMetadataResu
   if ((await storage.stat(key)) === null) {
     throw new MediaError("not_found", `original 对象不存在：${key}`, 404);
   }
+  // 内嵌封面只处理音频，且用户已设置过封面时不覆盖
+  const mediaRow = await db.media
+    .findUnique({ where: { id }, select: { mediaType: true, posterKey: true } })
+    .catch(() => null);
 
   // 供片输入：S3 预签名 GET URL（ffprobe 原生支持 http(s) 协议）
   let input: string;
@@ -85,6 +90,21 @@ export async function generateMetadata(id: string): Promise<GenerateMetadataResu
     }
     throw new MediaError("internal", `元数据回写数据库失败：${(e as Error).message}`, 500);
   }
+
+  // 音频内嵌封面（ID3 APIC / MP4 covr / FLAC picture）：best-effort，失败只告警
+  if (mediaRow?.mediaType === "AUDIO" && !mediaRow.posterKey && hasEmbeddedArtwork(raw)) {
+    try {
+      const bytes = await extractEmbeddedCover(input);
+      if (bytes) {
+        const coverKey = STORAGE_KEYS.coverPoster(id, "jpg");
+        await storage.put(coverKey, bytes, "image/jpeg");
+        await db.media.update({ where: { id }, data: { posterKey: coverKey }, select: { id: true } });
+      }
+    } catch (e) {
+      console.warn(`[probe] 音频内嵌封面提取失败（不影响元数据）：${id}`, e);
+    }
+  }
+
   return { id, probeKey, summary };
 }
 

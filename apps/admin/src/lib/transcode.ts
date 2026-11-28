@@ -94,7 +94,9 @@ export async function submitTranscode(
     return await submitTranscodeWithDeps(mediaId, body, {
       assertMediaId,
       findMedia: (id) =>
-        db.media.findUnique({ where: { id }, select: { id: true, sourceKey: true } }).catch(() => null),
+        db.media
+          .findUnique({ where: { id }, select: { id: true, sourceKey: true, mediaType: true } })
+          .catch(() => null),
       resolveOriginalKey,
       getTemplate,
       // 水印快照来源（spec.md §10.4）：模板关联的水印模板内容随任务固化，Worker 只读快照

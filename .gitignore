@@ -15,12 +15,16 @@ data/
 tmp/
 .run/
 *.log
+# go-task 的 sources/generates 校验和缓存（task contracts 等任务生成，不入库）
+.task/
 
 # prisma 生成物（按方言生成，不入库）
 packages/db/generated/
 # 开发库
 packages/db/prisma/*.db
 packages/db/prisma/*.db-journal
+packages/db/*.db
+packages/db/*.db-journal
 
 # go
 apps/delivery/bin/

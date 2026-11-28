@@ -371,10 +371,18 @@ export function planHlsArgs(opts: {
 }
 
 /** 主清单模板（Worker 生成；分发端改写后输出，ADR-0006 §3） */
-export function buildMasterPlaylist(entries: LadderEntry[], opts: { mediaId: string }): string {
+export function buildMasterPlaylist(
+  entries: LadderEntry[],
+  opts: { mediaId: string; audioOnly?: boolean },
+): string {
   const lines = ["#EXTM3U", "#EXT-X-VERSION:3"];
   for (const e of entries) {
-    lines.push(`#EXT-X-STREAM-INF:BANDWIDTH=${(e.videoBitrateK + e.audioBitrateK) * 1000},RESOLUTION=${e.width}x${e.height},NAME="${e.name}"`);
+    // 音频-only（ADR-0023）：无画面，不带 RESOLUTION；BANDWIDTH 取音频码率
+    const bandwidth = opts.audioOnly
+      ? e.videoBitrateK * 1000
+      : (e.videoBitrateK + e.audioBitrateK) * 1000;
+    const resolution = opts.audioOnly ? "" : `,RESOLUTION=${e.width}x${e.height}`;
+    lines.push(`#EXT-X-STREAM-INF:BANDWIDTH=${bandwidth}${resolution},NAME="${e.name}"`);
     lines.push(`${e.name}/index.m3u8`);
   }
   return lines.join("\n") + "\n";

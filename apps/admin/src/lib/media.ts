@@ -15,11 +15,13 @@ import {
   STORAGE_PARTITIONS,
   TEMPLATE_ID_PATTERN,
   generateMediaId,
+  mediaDefaultCategory,
   normalizeMediaTags,
   type MediaCustomCategory,
 } from "@openvod/shared";
 import {
   PRODUCT_LEGACY_ID,
+  countLyricsByMedia,
   countSubtitlesByMedia,
   groupProductsByMedia,
   selectProductObjectKeys,
@@ -71,6 +73,13 @@ const ORIGINAL_RE = new RegExp(
   "i",
 );
 const COVER_EXTS = new Set(["jpg", "jpeg", "png", "webp", "gif", "avif"]);
+const AUDIO_EXTS = new Set(["mp3", "m4a", "aac", "wav", "flac", "ogg", "opus"]);
+export type MediaType = "VIDEO" | "AUDIO";
+
+/** 按扩展名推断媒资类型（ADR-0023）：音频扩展名 → AUDIO，其余按视频处理 */
+export function mediaTypeFor(ext: string): MediaType {
+  return AUDIO_EXTS.has(ext.toLowerCase()) ? "AUDIO" : "VIDEO";
+}
 
 export function assertMediaId(id: string): string {
   if (!MEDIA_ID_PATTERN.test(id)) {
@@ -103,6 +112,20 @@ function contentTypeFor(ext: string): string {
       return "video/x-msvideo";
     case "flv":
       return "video/x-flv";
+    case "mp3":
+      return "audio/mpeg";
+    case "m4a":
+      return "audio/mp4";
+    case "aac":
+      return "audio/aac";
+    case "wav":
+      return "audio/wav";
+    case "flac":
+      return "audio/flac";
+    case "ogg":
+      return "audio/ogg";
+    case "opus":
+      return "audio/opus";
     case "jpg":
     case "jpeg":
       return "image/jpeg";
@@ -156,7 +179,8 @@ export async function uploadOriginal(input: {
 
   // 新媒资默认归入系统默认分类「其他」（spec.md §8.1 修订）：未设置分类的媒资即「其他」，
   // 因此上传时就把 category_id 与自定义元数据投影一起写好（分发端读投影，不留空）
-  const defaultCategory = pickCategoryRef(await loadCategoryLookup(), null);
+  const mediaType = mediaTypeFor(ext);
+  const defaultCategory = pickCategoryRef(await loadCategoryLookup(mediaType), null);
 
   // 先落库占位（主键唯一性冲突即重取 ID，spec.md §1.3），再流式写存储；存储失败回滚 DB 行
   for (let attempt = 0; attempt < 5; attempt++) {
@@ -174,6 +198,7 @@ export async function uploadOriginal(input: {
           id,
           title: displayName,
           status: "UPLOADED",
+          mediaType,
           sourceKey: key,
           categoryId: defaultCategory?.id ?? null,
           customData,
@@ -233,8 +258,9 @@ export async function beginUpload(input: {
   // ADR-0015：媒资 ID 位数从 system_settings 解析（DB > env MEDIA_ID_LENGTH > 默认 8）
   const idLen = (await getSettingsSnapshot()).admin.mediaIdLength;
   const title = (input.title ?? "").trim() || input.filename.replace(/\.[^.]+$/, "").trim();
-  // 新媒资默认归入系统默认分类「其他」（spec.md §8.1 修订）：占位行即写好分类与投影
-  const defaultCategory = pickCategoryRef(await loadCategoryLookup(), null);
+  // 新媒资默认归入系统默认分类「其他」（spec.md §8.1；ADR-0025 按类型）：占位行即写好分类与投影
+  const mediaType = mediaTypeFor(ext);
+  const defaultCategory = pickCategoryRef(await loadCategoryLookup(mediaType), null);
 
   for (let attempt = 0; attempt < 5; attempt++) {
     const id = generateMediaId(idLen);
@@ -251,6 +277,7 @@ export async function beginUpload(input: {
           id,
           title: displayName,
           status: "UPLOADED",
+          mediaType,
           sourceKey: key,
           categoryId: defaultCategory?.id ?? null,
           customData,
@@ -361,26 +388,27 @@ async function attachTemplateNames(products: MediaProduct[]): Promise<void> {
 /** 一次性取全部分类（分类表规模小；列表 / 详情 / 投影共用；查询失败降级为空 → 一律显示未分类） */
 async function loadCategoryNodes(): Promise<CategoryNode[]> {
   return await db.mediaCategory
-    .findMany({ select: { id: true, name: true, parentId: true, sortOrder: true } })
+    .findMany({ select: { id: true, name: true, parentId: true, sortOrder: true, kind: true } })
     .catch(() => [] as CategoryNode[]);
 }
 
 /**
- * 幂等确保系统默认分类「其他」存在（spec.md §8.1 修订 2026-09-24）：
+ * 幂等确保系统默认分类「其他」存在（spec.md §8.1；ADR-0025 按类型各一条）：
  * MySQL 由迁移插入；SQLite 开发库（`db push`，无种子）与历史库靠这里补齐，
  * 冲突（并发创建 / 迁移已插入）时重读。创建失败降级为 null（读路径不阻断）。
  */
-export async function ensureDefaultCategory(): Promise<{ id: string; name: string } | null> {
-  const existing = await db.mediaCategory
-    .findFirst({ where: { isSystem: true }, select: { id: true, name: true } })
-    .catch(() => null);
+export async function ensureDefaultCategory(kind: MediaType = "VIDEO"): Promise<{ id: string; name: string } | null> {
+  const where = { isSystem: true, kind };
+  const existing = await db.mediaCategory.findFirst({ where, select: { id: true, name: true } }).catch(() => null);
   if (existing) return existing;
+  const preset = mediaDefaultCategory(kind);
   try {
     return await db.mediaCategory.create({
       data: {
-        id: MEDIA_DEFAULT_CATEGORY_ID,
-        name: MEDIA_DEFAULT_CATEGORY_NAME,
-        description: MEDIA_DEFAULT_CATEGORY_DESCRIPTION,
+        id: preset.id,
+        kind,
+        name: preset.name,
+        description: preset.description,
         parentId: null,
         // 默认排在顶级末尾（sort_order 越小越靠前）
         sortOrder: MEDIA_CATEGORY_SORT_MAX,
@@ -389,30 +417,42 @@ export async function ensureDefaultCategory(): Promise<{ id: string; name: strin
       select: { id: true, name: true },
     });
   } catch (e) {
-    const again = await db.mediaCategory
-      .findFirst({ where: { isSystem: true }, select: { id: true, name: true } })
-      .catch(() => null);
+    const again = await db.mediaCategory.findFirst({ where, select: { id: true, name: true } }).catch(() => null);
     if (again) return again;
-    console.warn(
-      `[media] 默认分类「${MEDIA_DEFAULT_CATEGORY_NAME}」创建失败：${(e as Error).message}`,
-    );
+    console.warn(`[media] 默认分类「${preset.name}」(${kind}) 创建失败：${(e as Error).message}`);
     return null;
   }
 }
 
 /** 分类解析表：确保默认分类 → 全部分类 → 路径表（列表 / 详情 / 投影共用） */
-async function loadCategoryLookup(): Promise<CategoryLookup> {
-  const [defaultCategory, nodes] = await Promise.all([ensureDefaultCategory(), loadCategoryNodes()]);
+async function loadCategoryLookup(kind: MediaType = "VIDEO"): Promise<CategoryLookup> {
+  const [defaultCategory, nodes] = await Promise.all([ensureDefaultCategory(kind), loadCategoryNodes()]);
   return buildCategoryLookup(nodes, defaultCategory?.id ?? null);
 }
 
-/** 写入路径（严格）：分类不存在 / 形状非法直接报错（spec.md §8.2；**不做默认回退**） */
-async function requireCategoryRef(categoryId: string): Promise<MediaCustomCategory> {
+/** 两种类型的分类解析表（列表 / 详情混排时按每条媒资的 mediaType 取） */
+async function loadCategoryLookups(): Promise<Record<MediaType, CategoryLookup>> {
+  const [videoDefault, audioDefault, allNodes] = await Promise.all([
+    ensureDefaultCategory("VIDEO"),
+    ensureDefaultCategory("AUDIO"),
+    loadCategoryNodes(),
+  ]);
+  const nodesOf = (kind: MediaType) => allNodes.filter((n) => (n.kind ?? "VIDEO") === kind);
+  return {
+    VIDEO: buildCategoryLookup(nodesOf("VIDEO"), videoDefault?.id ?? null),
+    AUDIO: buildCategoryLookup(nodesOf("AUDIO"), audioDefault?.id ?? null),
+  };
+}
+
+/** 写入路径（严格）：分类不存在 / 类型不符 / 形状非法直接报错（spec.md §8.2 / ADR-0025） */
+async function requireCategoryRef(categoryId: string, kind: MediaType): Promise<MediaCustomCategory> {
   if (!MEDIA_CATEGORY_ID_PATTERN.test(categoryId)) {
     throw new MediaError("bad_request", `分类 ID 形状非法：${categoryId}`, 400);
   }
-  const ref = categoryRefById(await loadCategoryLookup(), categoryId);
-  if (!ref) throw new MediaError("not_found", `分类不存在：${categoryId}`, 404);
+  const nodes = (await loadCategoryNodes()).filter((n) => (n.kind ?? "VIDEO") === kind);
+  const lookup = buildCategoryLookup(nodes, (await ensureDefaultCategory(kind))?.id ?? null);
+  const ref = categoryRefById(lookup, categoryId);
+  if (!ref) throw new MediaError("not_found", `分类不存在或类型不符：${categoryId}`, 404);
   return ref;
 }
 
@@ -424,6 +464,8 @@ export interface MediaRow {
   title: string | null;
   /** 生命周期状态（数据库；无 DB 行为 null） */
   status: string | null;
+  /** 媒资类型（ADR-0023）：决定列表页 / 播放器形态 */
+  mediaType: MediaType;
   /** 封面对象键（数据库 posterKey；列表首列缩略图展示用） */
   posterKey: string | null;
   /** 归属分类（含路径快照；未分类 / 未入库为 null，spec.md §8） */
@@ -443,6 +485,8 @@ export interface MediaRow {
   products: MediaProduct[];
   /** 该媒资的字幕对象数（`proceed/{id}/subtitles/*.vtt`，spec.md §7.2；字幕管理页选择器用） */
   subtitleCount: number;
+  /** 该媒资的 TTML 歌词轨数（`proceed/{id}/lyrics/*.ttml`，ADR-0024） */
+  lyricsCount: number;
 }
 
 export async function listMedia(): Promise<{ total: number; items: MediaRow[] }> {
@@ -451,6 +495,7 @@ export async function listMedia(): Promise<{ total: number; items: MediaRow[] }>
     id: string;
     title: string;
     status: string;
+    mediaType: string;
     posterKey: string | null;
     categoryId: string | null;
     description: string | null;
@@ -464,6 +509,7 @@ export async function listMedia(): Promise<{ total: number; items: MediaRow[] }>
         id: true,
         title: true,
         status: true,
+        mediaType: true,
         posterKey: true,
         categoryId: true,
         description: true,
@@ -472,13 +518,13 @@ export async function listMedia(): Promise<{ total: number; items: MediaRow[] }>
       },
     })
     .catch(() => [] as MediaDbRow[]);
-  const [originals, proceeds, covers, metadatas, rows, categoryLookup] = await Promise.all([
+  const [originals, proceeds, covers, metadatas, rows, categoryLookups] = await Promise.all([
     storage.listObjects(`${STORAGE_PARTITIONS.original}/`),
     storage.listObjects(`${STORAGE_PARTITIONS.proceed}/`),
     storage.listObjects(`${STORAGE_PARTITIONS.cover}/`),
     storage.listObjects(`${STORAGE_PARTITIONS.metadata}/`),
     rowsTask,
-    loadCategoryLookup(),
+    loadCategoryLookups(),
   ]);
   const rowMap = new Map<string, MediaDbRow>(rows.map((r) => [r.id, r]));
 
@@ -496,6 +542,7 @@ export async function listMedia(): Promise<{ total: number; items: MediaRow[] }>
   const metadataCounts = countUnder(metadatas, STORAGE_PARTITIONS.metadata);
   const productsByMedia = groupProductsByMedia(proceeds);
   const subtitleCounts = countSubtitlesByMedia(proceeds); // 保留段：字幕不计入 products（spec.md §7.2）
+  const lyricsCounts = countLyricsByMedia(proceeds); // 歌词同为保留段（ADR-0024）
   await attachTemplateNames([...productsByMedia.values()].flat());
 
   const items: MediaRow[] = [];
@@ -503,14 +550,16 @@ export async function listMedia(): Promise<{ total: number; items: MediaRow[] }>
     const m = ORIGINAL_RE.exec(o.key);
     if (!m) continue; // spec.md §1.4：非数字文件名 / 异常层级不属于媒资，忽略
     const row = rowMap.get(m[1]);
+    const mediaType: MediaType = row?.mediaType === "AUDIO" ? "AUDIO" : "VIDEO";
     items.push({
       id: m[1],
       title: row?.title ?? null,
       uploadedAt: row?.uploadedAt?.toISOString() ?? null,
       status: row?.status ?? null,
+      mediaType,
       posterKey: row?.posterKey ?? null,
-      // 未设置分类 → 回退系统默认分类「其他」（spec.md §8.1 修订）
-      category: pickCategoryRef(categoryLookup, row?.categoryId ?? null),
+      // 未设置分类 → 回退同类型系统默认分类「其他」（spec.md §8.1 / ADR-0025）
+      category: pickCategoryRef(categoryLookups[mediaType], row?.categoryId ?? null),
       description: row?.description ?? null,
       tags: parseMediaTags(row?.tags),
       ext: m[2].toLowerCase(),
@@ -524,6 +573,7 @@ export async function listMedia(): Promise<{ total: number; items: MediaRow[] }>
       },
       products: productsByMedia.get(m[1]) ?? [],
       subtitleCount: subtitleCounts.get(m[1]) ?? 0,
+      lyricsCount: lyricsCounts.get(m[1]) ?? 0,
     });
   }
   items.sort((a, b) => Number(b.id) - Number(a.id)); // 数值语义降序（新媒资在前）
@@ -559,6 +609,7 @@ export interface MediaDetail {
   id: string;
   title: string | null;
   status: string | null;
+  mediaType: MediaType;
   ext: string | null;
   size: number | null;
   lastModified: string | null;
@@ -585,14 +636,15 @@ export interface MediaDetail {
 export async function getMediaDetail(id: string): Promise<MediaDetail> {
   assertMediaId(id);
   const storage = await getStorage();
-  const [originals, proceeds, covers, metadatas, row, categoryLookup] = await Promise.all([
+  const [originals, proceeds, covers, metadatas, row, categoryLookups] = await Promise.all([
     storage.listObjects(`${STORAGE_PARTITIONS.original}/`),
     storage.listObjects(`${STORAGE_PARTITIONS.proceed}/${id}/`),
     storage.listObjects(`${STORAGE_PARTITIONS.cover}/${id}/`),
     storage.listObjects(`${STORAGE_PARTITIONS.metadata}/${id}/`),
     db.media.findUnique({ where: { id } }).catch(() => null),
-    loadCategoryLookup(),
+    loadCategoryLookups(),
   ]);
+  const mediaType: MediaType = row?.mediaType === "AUDIO" ? "AUDIO" : "VIDEO";
   const original = originals.find((o) => ORIGINAL_RE.exec(o.key)?.[1] === id);
   const ext = original ? ORIGINAL_RE.exec(original.key)?.[2]?.toLowerCase() ?? null : null;
   const products = groupProductsByMedia(proceeds).get(id) ?? [];
@@ -615,6 +667,7 @@ export async function getMediaDetail(id: string): Promise<MediaDetail> {
     id,
     title: row?.title ?? null,
     status: row?.status ?? null,
+    mediaType,
     ext,
     size: original?.size ?? null,
     lastModified: original?.lastModified?.toISOString() ?? null,
@@ -623,8 +676,8 @@ export async function getMediaDetail(id: string): Promise<MediaDetail> {
     updatedAt: row?.updatedAt?.toISOString() ?? null,
     probe: row?.probe ?? null,
     custom: {
-      // 未设置分类 → 回退系统默认分类「其他」（spec.md §8.1 修订）
-      category: pickCategoryRef(categoryLookup, row?.categoryId ?? null),
+      // 未设置分类 → 回退同类型系统默认分类「其他」（spec.md §8.1 / ADR-0025）
+      category: pickCategoryRef(categoryLookups[mediaType], row?.categoryId ?? null),
       description: row?.description ?? null,
       tags: parseMediaTags(row?.tags),
     },
@@ -794,19 +847,20 @@ export async function updateMediaMetadata(
   const row = await db.media
     .findUnique({
       where: { id },
-      select: { id: true, description: true, tags: true, customData: true, categoryId: true },
+      select: { id: true, description: true, tags: true, customData: true, categoryId: true, mediaType: true },
     })
     .catch(() => null);
   if (!row) throw new MediaError("not_found", `媒资不存在或未入库：${id}`, 404);
+  const kind: MediaType = row.mediaType ?? "VIDEO";
 
   const category =
     input.categoryId === undefined
       ? // 现状：显式分类 → 该分类；未设置（历史数据）→ 系统默认分类「其他」
-        pickCategoryRef(await loadCategoryLookup(), row.categoryId)
+        pickCategoryRef(await loadCategoryLookup(kind), row.categoryId)
       : input.categoryId === null
         ? // 移出分类 → 归入默认分类「其他」（spec.md §8.1 修订）
-          pickCategoryRef(await loadCategoryLookup(), null)
-        : await requireCategoryRef(input.categoryId);
+          pickCategoryRef(await loadCategoryLookup(kind), null)
+        : await requireCategoryRef(input.categoryId, kind);
   const description =
     (input.description !== undefined ? input.description : row.description)?.trim() || null;
   const tags = normalizeMediaTags(
@@ -872,20 +926,21 @@ export async function listMediaIdsByCategories(
  */
 export async function refreshMediaCustomProjections(mediaIds: readonly string[]): Promise<number> {
   if (!mediaIds.length) return 0;
-  const lookup = await loadCategoryLookup();
+  const lookups = await loadCategoryLookups();
   const storage = await getStorage().catch(() => null);
   let refreshed = 0;
   for (const mediaId of mediaIds) {
     const row = await db.media
       .findUnique({
         where: { id: mediaId },
-        select: { description: true, tags: true, customData: true, categoryId: true },
+        select: { description: true, tags: true, customData: true, categoryId: true, mediaType: true },
       })
       .catch(() => null);
     if (!row) continue;
+    const kind: MediaType = row.mediaType === "AUDIO" ? "AUDIO" : "VIDEO";
     const customData = mergeCustomData(row.customData, {
-      // 未设置分类 → 回退系统默认分类「其他」（spec.md §8.1 修订）
-      category: pickCategoryRef(lookup, row.categoryId),
+      // 未设置分类 → 回退同类型系统默认分类「其他」（spec.md §8.1 / ADR-0025）
+      category: pickCategoryRef(lookups[kind], row.categoryId),
       description: row.description,
       tags: parseMediaTags(row.tags),
     });

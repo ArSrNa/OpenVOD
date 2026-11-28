@@ -18,12 +18,13 @@ import (
 	"time"
 )
 
-// typ：m 清单 / s 分片 / k 密钥 / v 字幕（与 @openvod/shared TOKEN_TYPES 一致）
+// typ：m 清单 / s 分片 / k 密钥 / v 字幕 / l 歌词（与 @openvod/shared TOKEN_TYPES 一致）
 const (
 	TypeManifest = "m"
 	TypeSegment  = "s"
 	TypeKey      = "k"
 	TypeSubtitle = "v"
+	TypeLyrics   = "l"
 )
 
 const Version = 1

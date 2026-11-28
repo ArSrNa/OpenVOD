@@ -14,7 +14,7 @@ import { DeliveryError, PlayerSdkError, toSdkError } from "./errors";
 import { createEmitter, type PlayerSdkEmitter, type PlayerSdkEvent, type PlayerSdkEventListener, type SdkOperation } from "./events";
 import { MediaApi, type MediaDetail, type MediaPage } from "./media";
 import { PlaybackManager, type AttachedPlayback, type PlaybackHandle, type PlayOptions } from "./playback";
-import { fetchVttText, type PlaybackSubtitle } from "./subtitles";
+import { fetchVttText, type PlaybackLyric, type PlaybackSubtitle } from "./subtitles";
 
 /** SDK 实例（spec §2.3） */
 export interface PlayerSdk {
@@ -36,6 +36,8 @@ export interface PlayerSdk {
   attachPlayback(descriptor: AttachedPlayback): PlaybackHandle;
   /** 拉取字幕 VTT 文本（自动定位所属句柄以支持 403 重签重试；未命中句柄则直接请求按原样失败） */
   fetchSubtitleText(track: PlaybackSubtitle, options?: { signal?: AbortSignal }): Promise<string>;
+  /** 拉取 TTML 歌词原文（SDK 不解析；宿主交给 AMLL） */
+  fetchLyricsText(track: PlaybackLyric, options?: { signal?: AbortSignal }): Promise<string>;
 
   /** 事件订阅（按类型收窄 payload）；返回取消函数 */
   on<T extends PlayerSdkEvent["type"]>(
@@ -194,6 +196,18 @@ export function createPlayerSdk(config: PlayerSdkConfig): PlayerSdk {
       }
     },
 
+    fetchLyricsText: async (track, options) => {
+      assertNotDisposed();
+      const handle = playback.findByLyricsTrack(track);
+      if (handle && !handle.disposed) return handle.fetchLyricsText(track, options);
+      try {
+        return await fetchVttText(client, track.url, options?.signal);
+      } catch (error) {
+        emitError("lyrics", error, options?.signal);
+        throw error;
+      }
+    },
+
     on,
 
     dispose: () => {
@@ -211,7 +225,7 @@ export { DeliveryError, PlayerSdkError, describeError } from "./errors";
 export type { DeliveryErrorCode, PlayerSdkErrorCode } from "./errors";
 export { parseCustomMetadata, templateLabel } from "./media";
 export type { MediaListItem, MediaDetail, MediaPage, MediaPage as PageResponse, CustomMetadata } from "./media";
-export type { PlaybackSubtitle } from "./subtitles";
+export type { PlaybackLyric, PlaybackSubtitle } from "./subtitles";
 export type { PlaybackHandle, PlayOptions, AttachedPlayback, PlaybackTemplate } from "./playback";
 export type { MediaProbe, MediaSubtitle, PlaybackRequest } from "./types";
 export type { PlayerSdkConfig } from "./config";

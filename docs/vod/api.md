@@ -324,7 +324,7 @@ submit 时水印内容**现读现快照**进 `transcode_jobs.template_snapshot.w
 | `POST /api/admin/users` | `{username(^[a-zA-Z0-9._-]{3,32}$), password(≥8 且 ≤72 字节), display_name?≤64（缺省 / null / 空串 = 沿用用户名）, max_concurrent_sessions?(默认 0), concurrency_mode?(limit \| unlimited，默认 limit), distribution_policy?(缺省 null), status?(默认 ACTIVE)}` | `201 {item}` | `400`；`409` 用户名已存在 |
 | `GET /api/admin/users/{id}` | — | `200 {item}` | `404` |
 | `PATCH /api/admin/users/{id}` | `{display_name?, status?, max_concurrent_sessions?, concurrency_mode?, distribution_policy?}`（至少一字段；display_name 传 null / 空串 = 回退沿用用户名；distribution_policy 传 null = 恢复默认） | `200 {item, revoked_sessions}` | `400`；`404` |
-| `GET /api/admin/distribution-options` | — | `200 {categories:[{id,name,parent_id,kind:"VIDEO"\|"AUDIO",is_system}], templates:[{id,name}]}`（只读，供策略表单选择） | `500` |
+| `GET /api/admin/distribution-options` | — | `200 {categories:[{id,name,parent_id,kind:"VIDEO"\|"AUDIO",is_system}], templates:[{id,name,kind:"VIDEO"\|"AUDIO"}]}`（只读，供策略表单选择；表单按分发类型过滤模板） | `500` |
 | `DELETE /api/admin/users/{id}` | — | `200 {id, username, revoked_sessions}` | `404` |
 | `POST /api/admin/users/{id}/password` | `{password}`（≥8、≤72 字节） | `200 {id, username, revoked_sessions}`（bcrypt cost 12 + 同步吊销会话） | `400`；`404` |
 | `POST /api/admin/users/{id}/revoke-sessions` | — | `200 {id, username, revoked_sessions}`（分发端 ≤60s 收敛） | `404` |
@@ -332,9 +332,9 @@ submit 时水印内容**现读现快照**进 `transcode_jobs.template_snapshot.w
 `max_concurrent_sessions = 0` 表示不限；`ACTIVE → DISABLED` 会立即吊销该用户全部未过期播放会话。
 
 > **分发策略（2026-11-26 实现，[delivery-policy.md](./delivery-policy.md) / ADR-0022；ADR-0025 增媒资类型与歌词）**：`Users` 含
-> `concurrency_mode`（`limit` \| `unlimited`）与 `distribution_policy`（可空 JSON：`{list_scope:{mode:"all"\|"categories"\|"media"\|"none", category_ids[], media_ids[]}, allow_list:boolean, template_ids:string[]\|null, subtitles:boolean, lyrics:boolean, media_types:("VIDEO"\|"AUDIO")[]}`）。
+> `concurrency_mode`（`limit` \| `unlimited`）与 `distribution_policy`（可空 JSON：`{list_scope:{mode:"all"\|"categories"\|"media"\|"none", category_ids[], media_ids[]}, allow_list:boolean, template_ids:string[]\|null, subtitles:boolean, lyrics:boolean, media_types:("VIDEO"\|"AUDIO")[], allow_original:boolean}`）。
 > `POST` / `PATCH` 都接受这两个字段（新建即可配；PATCH 缺省 = 不修改，`null` = 恢复默认）；
-> `list_scope.mode=categories` 时 `category_ids` 不能为空、`mode=media` 时 `media_ids` 不能为空（`400`）；`media_types` 至少一项。
+> `list_scope.mode=categories` 时 `category_ids` 不能为空、`mode=media` 时 `media_ids` 不能为空（`400`）；`media_types` 至少一项；`allow_original` 缺省 `false`（ADR-0026）。
 > **分发类型**：只选 `VIDEO` 的账号拿不到音频媒资（列表不出现、详情 / play / 清单 / 密钥 / 字幕 / 歌词一律 `404`），反之亦然。
 > 分发端逐层校验：列表按类型与范围过滤、详情 / play 越界 `404`、产物 / 字幕 / 歌词被拒 `403`
 > （`template_not_allowed` / `subtitle_not_allowed` / `lyrics_not_allowed`），清单 / 密钥 / `.vtt` / `.ttml` 同样复核。
@@ -492,8 +492,8 @@ JWT 为 ES256（P-256）compact JWS，header `{alg,typ,kid}`，claims `{iss,sub,
 | 项 | 内容 |
 |---|---|
 | 鉴权 | JWT（见 2.1） |
-| 请求 body | **可选**（`Content-Length > 0` 才解析）：`{force_new?: bool, template_id?: string\|null}`；`template_id` 缺省/`null` = 自动选择，`""` = 显式请求旧布局产物（`proceed/{id}/`），非空必须是模板 cuid |
-| 成功 | `200 {sid, manifest_url, expires_at, template_id, subtitles[], lyrics[], templates[]}`；`sid` = `ps_` + 24 hex；`manifest_url` 已带 `typ=m` 签名 token 与 `tpl`；字幕 `url` 带 `typ=v` **共享 token**、歌词 `url` 带 `typ=l` **共享 token**（均不绑会话、exp 窗口对齐；携带账号 `uid`，URL 另带 `?v=<content_version>`，ADR-0009 / 0022 / 0024）；`templates[]` 见下（spec.md §11.1）；字幕 / 歌词被策略关闭时仍返回轨道，`url` 为空字符串 |
+| 请求 body | **可选**（`Content-Length > 0` 才解析）：`{force_new?: bool, template_id?: string\|null}`；`template_id` 缺省/`null` = 自动选择，`""` = 显式请求旧布局产物（`proceed/{id}/`），非空必须是模板 cuid 或 `"original"`（未转码原文件，ADR-0026） |
+| 成功 | `200 {sid, manifest_url, expires_at, template_id, subtitles[], lyrics[], templates[]}`；`sid` = `ps_` + 24 hex；`manifest_url` 已带 `typ=m` 签名 token 与 `tpl`；字幕 `url` 带 `typ=v` **共享 token**、歌词 `url` 带 `typ=l` **共享 token**（均不绑会话、exp 窗口对齐；携带账号 `uid`，URL 另带 `?v=<content_version>`，ADR-0009 / 0022 / 0024）；`templates[]` 见下（spec.md §11.1）；选原文件时 `template_id="original"`、`manifest_url` 指向 `/v1/media/{id}/original` 的签名地址；字幕 / 歌词被策略关闭时仍返回轨道，`url` 为空字符串 |
 | 幂等 | 非 `force_new` 时先复用同用户同媒资的未过期未吊销会话 |
 | 并发上限 | `concurrency_mode=unlimited` 或 `max_concurrent_sessions=0` 时不检查；否则新建会话前比对进行中会话数，超限 → `409 session_limit` |
 | 失败 | `400` body 非法；`404` 媒资不存在 / 不在该用户列表范围内；`409 not_playable`（非 READY / 无任何可播放产物 / 指定模板无产物）；`403 template_not_allowed`（模板不在该用户白名单，含旧布局产物）；`409 session_limit`；`500`。**多套产物未指定 `template_id` 不再 409**（2026-10-13）：媒资级默认产物 → 全局默认模板 → `templates[]` 首项（spec.md §6.3） |
@@ -517,7 +517,8 @@ MF=$(curl -s -X POST $D/v1/media/<媒资id>/play -H "authorization: Bearer $TOKE
 - **自动选择 = 首项**（2026-10-13）：未指定 `template_id` 时自动播放 `templates[0]`——客户端列表里看到的第一项就是正在播的那套，切换只需回传其 `id`；
 - **容错**：模板表查询失败**不致命**——全部降级 `name: null`（有效默认仍打标；播放链路不因模板表查询失败中断）；
 - **隐藏产物**（2026-11-15）：显式指定不在展示白名单内的 `template_id` 仍可播放（管理端预览 / 老客户端兼容），该产物随本次响应一并返回；未指定时不出现；
-- **切换**：指定 `template_id` 再次 play（复用会话）→ App 换源并保留播放进度（apps/player 参考实现）。
+- **切换**：指定 `template_id` 再次 play（复用会话）→ App 换源并保留播放进度（apps/player 参考实现）；
+- **原文件**（ADR-0026）：策略 `allow_original=true` 且媒资有 `source_key` 时追加 `{id:"original", name:"原文件", is_default:false}`（选原文件时为 `true`），排在 HLS 产物之后；未转码媒资没有 HLS 产物时它是唯一项。宿主拿到 `template_id="original"` 时把 `manifest_url` 当文件地址直接播放，不要交给 HLS 播放器。
 
 ```json
 {
@@ -543,13 +544,14 @@ exp 窗口对齐，ADR-0009 2026-11-13 修订）。
 **通用失败**：缺 token / 格式非法 / kid 未知 / 验签失败 / 过期 / `typ` 不符 / `mid` 不符 →
 `403 bad_token`；会话已过期或吊销 → `403 bad_token`「播放会话已过期或被吊销」；会话查询 DB 错误 → `500`；
 共享 token（sid 省略）用于非字幕 / 歌词资源 → `403 bad_token`「共享 token 仅限字幕 / 歌词资源」。
-`tpl` 参数（清单路由）：空 = 旧布局；非空须匹配 `^c[a-z0-9]{20,}$`，否则 `400 bad_request`。
+`tpl` 参数（清单 / 密钥路由）：空 = 旧布局；非空须匹配 `^c[a-z0-9]{20,}$`，否则 `400 bad_request`。原文件路由单独接受 `tpl=original`。
 
 | 端点 | 鉴权 | 响应 | 失败 |
 |---|---|---|---|
 | `GET /v1/media/{id}/manifest/master.m3u8?t=<m>&tpl=<可选>` | token `m` | `200` 改写后主清单文本，`Content-Type: application/vnd.apple.mpegurl; charset=utf-8`，`Cache-Control: no-store`；VARIANT 行 URI → `{PUBLIC_BASE_URL}/v1/media/{id}/manifest/<相对路径>?t=<新 m token>&tpl=…` | `404` 主清单不存在（产物已清理） |
 | `GET /v1/media/{id}/manifest/*?t=<m>&tpl=<可选>` | token `m` | `200` 改写后子清单（通配段为子清单相对路径，如 `720p/index.m3u8`）；`EXT-X-KEY` URI → `/v1/media/{id}/key?t=<k token>`；**分片 URI → 对象存储预签名 GET 直出**（可经 `STORAGE_CDN_BASE_URL` 换 origin，字节不经分发端） | 路径白名单不符 → `404`（先于鉴权）；`404` 子清单不存在 |
 | `GET /v1/media/{id}/key?t=<k>` | token `k` | `200` **裸 16 字节 CEK**（`application/octet-stream`，`no-store`，`Content-Length: 16`）；kid / method / iv 不下发 | `404` 该媒资无密钥；`500` MK 缺版本 / 密钥不可用 |
+| `GET /v1/media/{id}/original?t=<m>&tpl=original`（ADR-0026） | token `m` | `302` 到对象存储签名 GET URL（`Cache-Control: no-store`，字节不经分发端；URL 有效期受清单 TTL 约束） | `403 bad_token`（token / 会话无效或 `tpl` 不符）；`403 template_not_allowed`（策略关闭）；`404` 原始文件不存在 |
 | `GET /v1/media/{id}/subtitles/{trackId}.vtt?v=<n>&t=<v>` | token `v` | `200` WebVTT 文本（`text/vtt; charset=utf-8`）；按 DB 行内 `storage_key` 取对象；缓存策略按 token 形态：共享 token → `public, max-age=<N>`（默认 600），会话 token → `no-store`；`?v=` 必须等于当前 `content_version` | `trackId` 形状不符 → `404`（先于鉴权）；未就绪/已删除 → `404`；共享 token 缺 `?v=` 或版本不符 → `403 bad_token` |
 | `GET /v1/media/{id}/lyrics/{trackId}.ttml?v=<n>&t=<l>`（ADR-0024） | token `l` | `200` TTML 原文（`application/ttml+xml; charset=utf-8`）；按 `storage_key` 取对象；缓存策略同字幕；`?v=` 必须等于当前 `content_version` | 形状不符 → `404`；未就绪/已删除 → `404`；策略关闭 → `403 lyrics_not_allowed`；共享 token 缺 `?v=` 或版本不符 → `403 bad_token` |
 

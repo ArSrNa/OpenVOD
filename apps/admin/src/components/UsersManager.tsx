@@ -1,7 +1,7 @@
 "use client";
 
 // 播放端用户管理页（/users，ADR-0004 `users` 表；ADR-0007 账户域）：
-//   列表 / 新建 / 编辑（展示名 / 状态 / 并发上限）/ 分发策略（列表操作里的独立设置）/ 重置密码 / 吊销会话 / 删除。
+//   列表 / 新建 / 编辑（基础信息｜分发策略两个 Tab，并发与上限归分发策略）/ 重置密码 / 吊销会话 / 删除。
 // 与 admin_users（better-auth 控制台账号）是两套体系，本页只管播放端用户（App 登录账号）。
 //
 // 关键安全口径（ADR-0007，服务端强制，UI 只做提示）：
@@ -34,6 +34,7 @@ import {
   Space,
   Switch,
   Table,
+  Tabs,
   Tag,
   Tooltip,
   TreeSelect,
@@ -59,6 +60,7 @@ interface UserDistributionPolicy {
   subtitles?: boolean;
   lyrics?: boolean;
   media_types?: ("VIDEO" | "AUDIO")[];
+  allow_original?: boolean;
 }
 
 interface UserItem {
@@ -79,18 +81,18 @@ interface UserItem {
   updated_at: string;
 }
 
-/** 新建 / 编辑共用表单值（口令仅新建与重置时出现） */
+/** 基础信息 Tab 表单值（口令仅新建时出现） */
 interface UserFormValues {
   username?: string;
   display_name?: string;
   password?: string;
-  max_concurrent_sessions: number;
   status: UserStatus;
-  concurrency_mode: ConcurrencyMode;
 }
 
-/** 分发策略独立设置表单值 */
+/** 分发策略 Tab 表单值（并发与上限也归这一页） */
 interface PolicyFormValues {
+  concurrency_mode: ConcurrencyMode;
+  max_concurrent_sessions: number;
   list_mode: ListMode;
   category_ids?: string[];
   media_ids?: string[];
@@ -99,7 +101,10 @@ interface PolicyFormValues {
   subtitles: boolean;
   lyrics: boolean;
   media_types: ("VIDEO" | "AUDIO")[];
+  allow_original: boolean;
 }
+
+type UserModalTab = "basic" | "policy";
 
 interface CategoryOption {
   id: string;
@@ -112,6 +117,7 @@ interface CategoryOption {
 interface TemplateOption {
   id: string;
   name: string;
+  kind: "VIDEO" | "AUDIO";
 }
 
 interface MediaOption {
@@ -179,6 +185,7 @@ export function UsersManager() {
   const [keyword, setKeyword] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<UserItem | null>(null);
+  const [userModalTab, setUserModalTab] = useState<UserModalTab>("basic");
   const [saving, setSaving] = useState(false);
   /** 重置密码弹窗的目标用户 */
   const [pwdTarget, setPwdTarget] = useState<UserItem | null>(null);
@@ -197,17 +204,13 @@ export function UsersManager() {
     templates: [],
     media: [],
   });
-  /** 分发策略弹窗的目标用户 */
-  const [policyTarget, setPolicyTarget] = useState<UserItem | null>(null);
-  const [policyOpen, setPolicyOpen] = useState(false);
-  const [policySaving, setPolicySaving] = useState(false);
   /** 指定媒资选择弹窗：临时勾选，确认后写回策略表单 */
   const [mediaPickerOpen, setMediaPickerOpen] = useState(false);
   const [mediaPickerSelected, setMediaPickerSelected] = useState<string[]>([]);
   const listMode = Form.useWatch("list_mode", policyForm);
   const selectedMediaTypes = Form.useWatch("media_types", policyForm);
   const selectedMediaIds = Form.useWatch("media_ids", policyForm);
-  const concurrencyMode = Form.useWatch("concurrency_mode", form);
+  const concurrencyMode = Form.useWatch("concurrency_mode", policyForm);
 
   /** 会话过期 / 未登录统一回登录页 */
   const handleUnauthorized = useCallback(() => {
@@ -260,54 +263,120 @@ export function UsersManager() {
     const types = selectedMediaTypes?.length ? selectedMediaTypes : (["VIDEO", "AUDIO"] as const);
     return buildCategoryTree(options.categories.filter((c) => types.includes(c.kind)));
   }, [options.categories, selectedMediaTypes]);
-  const templateOptions = useMemo(
-    () => options.templates.map((t) => ({ value: t.id, label: t.name })),
-    [options.templates],
-  );
+  const templateOptions = useMemo(() => {
+    const types = selectedMediaTypes?.length ? selectedMediaTypes : (["VIDEO", "AUDIO"] as const);
+    return options.templates
+      .filter((t) => types.includes(t.kind))
+      .map((t) => ({ value: t.id, label: t.name }));
+  }, [options.templates, selectedMediaTypes]);
+
+  /** 两个 Tab 共用一次保存：并发字段走用户列，其余走 distribution_policy JSON */
+  const fillPolicyForm = (item: UserItem | null) => {
+    const policy = item?.distribution_policy;
+    policyForm.setFieldsValue({
+      concurrency_mode: item?.concurrency_mode ?? "limit",
+      max_concurrent_sessions: item?.max_concurrent_sessions ?? 0,
+      list_mode: policy?.list_scope?.mode ?? "all",
+      category_ids: policy?.list_scope?.category_ids ?? [],
+      media_ids: policy?.list_scope?.media_ids ?? [],
+      allow_list: policy?.allow_list !== false,
+      template_ids: policy?.template_ids ?? [],
+      subtitles: policy?.subtitles !== false,
+      lyrics: policy?.lyrics !== false,
+      media_types: policy?.media_types?.length ? policy.media_types : ["VIDEO", "AUDIO"],
+      allow_original: policy?.allow_original === true,
+    });
+  };
 
   const openCreate = () => {
     setEditing(null);
-    form.setFieldsValue({
-      username: "",
-      display_name: "",
-      password: "",
-      max_concurrent_sessions: 0,
-      status: "ACTIVE",
-      concurrency_mode: "limit",
-    });
+    form.setFieldsValue({ username: "", display_name: "", password: "", status: "ACTIVE" });
+    fillPolicyForm(null);
     setCreatePwdVisible(false);
+    setUserModalTab("basic");
     setModalOpen(true);
   };
 
-  const openEdit = (item: UserItem) => {
+  /** tab=basic 来自「编辑」；tab=policy 来自列表的「分发策略」，两者是同一个弹窗 */
+  const openEdit = (item: UserItem, tab: UserModalTab = "basic") => {
     setEditing(item);
     form.setFieldsValue({
       // 用户名 / 口令不在编辑弹窗内：改用户名等同换账号（历史会话 / 播放记录都归属旧身份），
       // 当前里程碑以「新建 + 删除」替代；口令走独立的「重置密码」动作。
       username: item.username,
       display_name: item.display_name ?? "",
-      max_concurrent_sessions: item.max_concurrent_sessions,
       status: item.status,
-      concurrency_mode: item.concurrency_mode ?? "limit",
     });
+    fillPolicyForm(item);
     setCreatePwdVisible(false);
+    setUserModalTab(tab);
     setModalOpen(true);
+  };
+
+  const openPolicy = (item: UserItem) => openEdit(item, "policy");
+
+  /** 媒资选择器以策略表单当前值为初始勾选，确认后一次性写回 */
+  const openMediaPicker = () => {
+    setMediaPickerSelected(policyForm.getFieldValue("media_ids") ?? []);
+    setMediaPickerOpen(true);
+  };
+
+  const confirmMediaPicker = () => {
+    policyForm.setFieldValue("media_ids", mediaPickerSelected);
+    setMediaPickerOpen(false);
   };
 
   const submit = async () => {
     try {
-      const values = await form.validateFields();
+      let basic: UserFormValues;
+      let values: PolicyFormValues;
+      try {
+        [basic, values] = await Promise.all([
+          form.validateFields(),
+          policyForm.validateFields(),
+        ]);
+      } catch (e) {
+        // 校验失败跳到出错的那个 Tab，否则红字藏在看不见的面板里
+        const fields = (e as { errorFields?: Array<{ name?: string[] }> }).errorFields?.map(
+          (f) => f.name?.[0],
+        ) ?? [];
+        setUserModalTab(
+          fields.some((f) => f === "username" || f === "password" || f === "display_name")
+            ? "basic"
+            : "policy",
+        );
+        throw e;
+      }
+      if (values.list_mode === "media" && !values.media_ids?.length) {
+        setUserModalTab("policy");
+        message.warning("请至少选择一个媒资");
+        return;
+      }
       setSaving(true);
       const isCreate = !editing;
+      const policy: UserDistributionPolicy = {
+        list_scope: {
+          mode: values.list_mode,
+          category_ids: values.list_mode === "categories" ? (values.category_ids ?? []) : [],
+          media_ids: values.list_mode === "media" ? (values.media_ids ?? []) : [],
+        },
+        allow_list: values.allow_list,
+        template_ids: values.template_ids?.length ? values.template_ids : null,
+        subtitles: values.subtitles,
+        lyrics: values.lyrics,
+        media_types: values.media_types,
+        allow_original: values.allow_original,
+      };
       const payload: Record<string, unknown> = {
-        display_name: values.display_name?.trim() || null,
-        max_concurrent_sessions: values.max_concurrent_sessions ?? 0,
-        status: values.status,
+        display_name: basic.display_name?.trim() || null,
+        status: basic.status,
         concurrency_mode: values.concurrency_mode ?? "limit",
+        max_concurrent_sessions: values.max_concurrent_sessions ?? 0,
+        distribution_policy: policy,
       };
       if (isCreate) {
-        payload.username = values.username?.trim();
-        payload.password = values.password;
+        payload.username = basic.username?.trim();
+        payload.password = basic.password;
       }
       const res = await fetch(editing ? `/api/admin/users/${editing.id}` : "/api/admin/users", {
         method: isCreate ? "POST" : "PATCH",
@@ -335,77 +404,6 @@ export function UsersManager() {
       message.error((e as Error).message);
     } finally {
       setSaving(false);
-    }
-  };
-
-  /** 分发策略独立设置：与编辑用户解耦，单独弹窗保存 */
-  const openPolicy = (item: UserItem) => {
-    setPolicyTarget(item);
-    const policy = item.distribution_policy;
-    policyForm.setFieldsValue({
-      list_mode: policy?.list_scope?.mode ?? "all",
-      category_ids: policy?.list_scope?.category_ids ?? [],
-      media_ids: policy?.list_scope?.media_ids ?? [],
-      allow_list: policy?.allow_list !== false,
-      template_ids: policy?.template_ids ?? [],
-      subtitles: policy?.subtitles !== false,
-      lyrics: policy?.lyrics !== false,
-      media_types: policy?.media_types?.length ? policy.media_types : ["VIDEO", "AUDIO"],
-    });
-    setPolicyOpen(true);
-  };
-
-  /** 媒资选择器以策略表单当前值为初始勾选，确认后一次性写回 */
-  const openMediaPicker = () => {
-    setMediaPickerSelected(policyForm.getFieldValue("media_ids") ?? []);
-    setMediaPickerOpen(true);
-  };
-
-  const confirmMediaPicker = () => {
-    policyForm.setFieldValue("media_ids", mediaPickerSelected);
-    setMediaPickerOpen(false);
-  };
-
-  const submitPolicy = async () => {
-    if (!policyTarget) return;
-    try {
-      const values = await policyForm.validateFields();
-      if (values.list_mode === "media" && !values.media_ids?.length) {
-        message.warning("请至少选择一个媒资");
-        return;
-      }
-      setPolicySaving(true);
-      const policy: UserDistributionPolicy = {
-        list_scope: {
-          mode: values.list_mode,
-          category_ids: values.list_mode === "categories" ? (values.category_ids ?? []) : [],
-          media_ids: values.list_mode === "media" ? (values.media_ids ?? []) : [],
-        },
-        allow_list: values.allow_list,
-        template_ids: values.template_ids?.length ? values.template_ids : null,
-        subtitles: values.subtitles,
-        lyrics: values.lyrics,
-        media_types: values.media_types,
-      };
-      const res = await fetch(`/api/admin/users/${policyTarget.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ distribution_policy: policy }),
-      });
-      if (res.status === 401) {
-        handleUnauthorized();
-        return;
-      }
-      if (!res.ok) throw new Error(await parseError(res));
-      message.success(`「${policyTarget.username}」分发策略已保存`);
-      setPolicyOpen(false);
-      setPolicyTarget(null);
-      await reload();
-    } catch (e) {
-      if ((e as { errorFields?: unknown }).errorFields) return; // 表单校验错误，弹窗内提示
-      message.error((e as Error).message);
-    } finally {
-      setPolicySaving(false);
     }
   };
 
@@ -593,6 +591,7 @@ export function UsersManager() {
         else tags.push("全部模板");
         if (policy?.subtitles === false) tags.push("无字幕");
         if (policy?.lyrics === false) tags.push("无歌词");
+        if (policy?.allow_original === true) tags.push("可访问原文件");
         const types = policy?.media_types;
         if (types?.length === 1) tags.push(types[0] === "AUDIO" ? "仅音频" : "仅视频");
         return (
@@ -787,233 +786,260 @@ export function UsersManager() {
       <Modal
         title={editing ? `编辑用户：${editing.username}` : "新建播放端用户"}
         open={modalOpen}
-        width={560}
+        width={640}
         confirmLoading={saving}
         onOk={() => void submit()}
         onCancel={() => setModalOpen(false)}
+        maskClosable={false}
+        keyboard={false}
         destroyOnHidden
         okText={editing ? "保存" : "创建"}
       >
-        <Form<UserFormValues> form={form} layout="vertical" style={{ marginTop: 8 }}>
-          <Form.Item
-            name="username"
-            label="用户名"
-            tooltip="播放端登录账号（App 登录口径），3–32 位字母、数字、`.`、`_` 或 `-`"
-            rules={[
-              { required: true, message: "请输入用户名" },
-              { pattern: /^[a-zA-Z0-9._-]{3,32}$/, message: "3–32 位字母、数字、`.`、`_` 或 `-`" },
-            ]}
-          >
-            {editing ? (
-              <Input disabled placeholder="用户名创建后不可修改" />
-            ) : (
-              <Input placeholder="如：alice" maxLength={32} />
-            )}
-          </Form.Item>
+        <Tabs
+          activeKey={userModalTab}
+          onChange={(key) => setUserModalTab(key as UserModalTab)}
+          items={[
+            {
+              key: "basic",
+              label: "基础信息",
+              forceRender: true,
+              children: (
+                <Form<UserFormValues> form={form} layout="vertical" style={{ marginTop: 8 }}>
+                  <Form.Item
+                    name="username"
+                    label="用户名"
+                    tooltip="播放端登录账号（App 登录口径），3–32 位字母、数字、`.`、`_` 或 `-`"
+                    rules={[
+                      { required: true, message: "请输入用户名" },
+                      { pattern: /^[a-zA-Z0-9._-]{3,32}$/, message: "3–32 位字母、数字、`.`、`_` 或 `-`" },
+                    ]}
+                  >
+                    {editing ? (
+                      <Input disabled placeholder="用户名创建后不可修改" />
+                    ) : (
+                      <Input placeholder="如：alice" maxLength={32} />
+                    )}
+                  </Form.Item>
 
-          {!editing && (
-            <Form.Item
-              name="password"
-              label="初始密码"
-              tooltip="bcrypt（cost 12）哈希后入库，仅本次写入，后续不可查看"
-              rules={[
-                { required: true, message: "请输入初始密码" },
-                { min: 8, message: "密码至少 8 位" },
-                { max: 72, message: "密码最多 72 个字符" },
-              ]}
-            >
-              <Input.Password
-                placeholder="至少 8 位"
-                maxLength={72}
-                autoComplete="new-password"
-                visibilityToggle={{
-                  visible: createPwdVisible,
-                  onVisibleChange: setCreatePwdVisible,
-                }}
-                addonAfter={
-                  <Button icon={<ThunderboltOutlined />} onClick={fillRandomInitialPassword}>
-                    随机生成
-                  </Button>
-                }
-              />
-            </Form.Item>
-          )}
+                  {!editing && (
+                    <Form.Item
+                      name="password"
+                      label="初始密码"
+                      tooltip="bcrypt（cost 12）哈希后入库，仅本次写入，后续不可查看"
+                      rules={[
+                        { required: true, message: "请输入初始密码" },
+                        { min: 8, message: "密码至少 8 位" },
+                        { max: 72, message: "密码最多 72 个字符" },
+                      ]}
+                    >
+                      <Input.Password
+                        placeholder="至少 8 位"
+                        maxLength={72}
+                        autoComplete="new-password"
+                        visibilityToggle={{
+                          visible: createPwdVisible,
+                          onVisibleChange: setCreatePwdVisible,
+                        }}
+                        addonAfter={
+                          <Button icon={<ThunderboltOutlined />} onClick={fillRandomInitialPassword}>
+                            随机生成
+                          </Button>
+                        }
+                      />
+                    </Form.Item>
+                  )}
 
-          <Form.Item
-            name="display_name"
-            label="展示名"
-            tooltip="可选，留空默认与用户名一致，仅用于控制台展示"
-          >
-            <Input placeholder="可选，留空默认与用户名一致" maxLength={64} allowClear />
-          </Form.Item>
+                  <Form.Item
+                    name="display_name"
+                    label="展示名"
+                    tooltip="可选，留空默认与用户名一致，仅用于控制台展示"
+                  >
+                    <Input placeholder="可选，留空默认与用户名一致" maxLength={64} allowClear />
+                  </Form.Item>
 
-          <Space size="large" wrap align="start">
-            <Form.Item
-              name="status"
-              label="状态"
-              tooltip="封禁后分发端 login 直接拒绝，并立即吊销该用户全部未过期播放会话"
-            >
-              <Switch
-                checkedChildren="可用"
-                unCheckedChildren="封禁"
-                checked={Form.useWatch("status", form) === "ACTIVE"}
-                onChange={(checked) => form.setFieldValue("status", checked ? "ACTIVE" : "DISABLED")}
-              />
-            </Form.Item>
-            <Form.Item
-              name="concurrency_mode"
-              label="并发"
-              tooltip="不限 = 不检查该用户的并发播放会话数"
-            >
-              <Select
-                style={{ width: 140 }}
-                options={[
-                  { value: "limit", label: "按上限限制" },
-                  { value: "unlimited", label: "不限" },
-                ]}
-              />
-            </Form.Item>
-            <Form.Item
-              name="max_concurrent_sessions"
-              label="并发播放上限"
-              tooltip="单用户同时可用的播放会话数，0 为不限"
-              rules={[
-                { required: true, message: "请填写并发上限" },
-                {
-                  type: "number",
-                  min: 0,
-                  max: MAX_CONCURRENT_SESSIONS_MAX,
-                  message: `0 – ${MAX_CONCURRENT_SESSIONS_MAX}`,
-                },
-              ]}
-            >
-              <InputNumber
-                min={0}
-                max={MAX_CONCURRENT_SESSIONS_MAX}
-                precision={0}
-                style={{ width: 140 }}
-                placeholder="0 = 不限"
-                disabled={concurrencyMode === "unlimited"}
-              />
-            </Form.Item>
-          </Space>
-        </Form>
-      </Modal>
+                  <Form.Item
+                    name="status"
+                    label="状态"
+                    tooltip="封禁后分发端 login 直接拒绝，并立即吊销该用户全部未过期播放会话"
+                  >
+                    <Switch
+                      checkedChildren="可用"
+                      unCheckedChildren="封禁"
+                      checked={Form.useWatch("status", form) === "ACTIVE"}
+                      onChange={(checked) => form.setFieldValue("status", checked ? "ACTIVE" : "DISABLED")}
+                    />
+                  </Form.Item>
+                </Form>
+              ),
+            },
+            {
+              key: "policy",
+              label: "分发策略",
+              forceRender: true,
+              children: (
+                <Form<PolicyFormValues> form={policyForm} layout="vertical" style={{ marginTop: 8 }}>
+                  <Space size="large" wrap align="start">
+                    <Form.Item
+                      name="concurrency_mode"
+                      label="并发"
+                      tooltip="不限 = 不检查该用户的并发播放会话数"
+                    >
+                      <Select
+                        style={{ width: 140 }}
+                        options={[
+                          { value: "limit", label: "按上限限制" },
+                          { value: "unlimited", label: "不限" },
+                        ]}
+                      />
+                    </Form.Item>
+                    <Form.Item
+                      name="max_concurrent_sessions"
+                      label="并发播放上限"
+                      tooltip="单用户同时可用的播放会话数，0 为不限"
+                      rules={[
+                        { required: true, message: "请填写并发上限" },
+                        {
+                          type: "number",
+                          min: 0,
+                          max: MAX_CONCURRENT_SESSIONS_MAX,
+                          message: `0 – ${MAX_CONCURRENT_SESSIONS_MAX}`,
+                        },
+                      ]}
+                    >
+                      <InputNumber
+                        min={0}
+                        max={MAX_CONCURRENT_SESSIONS_MAX}
+                        precision={0}
+                        style={{ width: 140 }}
+                        placeholder="0 = 不限"
+                        disabled={concurrencyMode === "unlimited"}
+                      />
+                    </Form.Item>
+                  </Space>
 
-      <Modal
-        title={`分发策略：${policyTarget?.username ?? ""}`}
-        open={policyOpen}
-        width={560}
-        confirmLoading={policySaving}
-        onOk={() => void submitPolicy()}
-        onCancel={() => setPolicyOpen(false)}
-        destroyOnHidden
-        okText="保存"
-      >
-        <Form<PolicyFormValues> form={policyForm} layout="vertical" style={{ marginTop: 8 }}>
-          <Form.Item
-            name="media_types"
-            label="分发类型"
-            rules={[{ required: true, message: "至少选择一种媒资类型" }]}
-            tooltip="只选视频时该用户无法获取音频媒资，反之亦然"
-          >
-            <Select
-              mode="multiple"
-              options={[
-                { value: "VIDEO", label: "视频" },
-                { value: "AUDIO", label: "音频" },
-              ]}
-              placeholder="视频 / 音频"
-            />
-          </Form.Item>
+                  <Form.Item
+                    name="media_types"
+                    label="分发类型"
+                    rules={[{ required: true, message: "至少选择一种媒资类型" }]}
+                    tooltip="只选视频时该用户无法获取音频媒资，反之亦然"
+                  >
+                    <Select
+                      mode="multiple"
+                      options={[
+                        { value: "VIDEO", label: "视频" },
+                        { value: "AUDIO", label: "音频" },
+                      ]}
+                      placeholder="视频 / 音频"
+                      onChange={(types: ("VIDEO" | "AUDIO")[]) => {
+                        const selected: string[] = policyForm.getFieldValue("template_ids") ?? [];
+                        const visible = new Set(
+                          options.templates.filter((t) => types.includes(t.kind)).map((t) => t.id),
+                        );
+                        policyForm.setFieldValue("template_ids", selected.filter((id) => visible.has(id)));
+                      }}
+                    />
+                  </Form.Item>
 
-          <Form.Item
-            name="list_mode"
-            label="允许播放范围"
-            tooltip="选择分类时包含该分类及其全部子分类"
-          >
-            <Select
-              options={[
-                { value: "all", label: "全部媒资" },
-                { value: "categories", label: "指定分类（含子分类）" },
-                { value: "media", label: "指定媒资" },
-                { value: "none", label: "不允许任何媒资" },
-              ]}
-            />
-          </Form.Item>
+                  <Form.Item
+                    name="list_mode"
+                    label="允许播放范围"
+                    tooltip="选择分类时包含该分类及其全部子分类"
+                  >
+                    <Select
+                      options={[
+                        { value: "all", label: "全部媒资" },
+                        { value: "categories", label: "指定分类（含子分类）" },
+                        { value: "media", label: "指定媒资" },
+                        { value: "none", label: "不允许任何媒资" },
+                      ]}
+                    />
+                  </Form.Item>
 
-          {listMode === "categories" && (
-            <Form.Item
-              name="category_ids"
-              label="可见分类"
-              rules={[{ required: true, message: "至少选择一个分类" }]}
-            >
-              <TreeSelect
-                treeData={categoryTree}
-                treeCheckable
-                allowClear
-                treeDefaultExpandAll
-                showCheckedStrategy={TreeSelect.SHOW_PARENT}
-                placeholder="选择分类（含子分类）"
-                style={{ width: "100%" }}
-              />
-            </Form.Item>
-          )}
+                  {listMode === "categories" && (
+                    <Form.Item
+                      name="category_ids"
+                      label="可见分类"
+                      rules={[{ required: true, message: "至少选择一个分类" }]}
+                    >
+                      <TreeSelect
+                        treeData={categoryTree}
+                        treeCheckable
+                        allowClear
+                        treeDefaultExpandAll
+                        showCheckedStrategy={TreeSelect.SHOW_PARENT}
+                        placeholder="选择分类（含子分类）"
+                        style={{ width: "100%" }}
+                      />
+                    </Form.Item>
+                  )}
 
-          {listMode === "media" && (
-            <Form.Item label="可播放媒资">
-              <Space wrap>
-                <Button icon={<VideoCameraOutlined />} onClick={openMediaPicker}>
-                  选择媒资
-                </Button>
-                <Typography.Text type="secondary">
-                  已选 {selectedMediaIds?.length ?? 0} 个
-                </Typography.Text>
-              </Space>
-            </Form.Item>
-          )}
+                  {listMode === "media" && (
+                    <Form.Item label="可播放媒资">
+                      <Space wrap>
+                        <Button icon={<VideoCameraOutlined />} onClick={openMediaPicker}>
+                          选择媒资
+                        </Button>
+                        <Typography.Text type="secondary">
+                          已选 {selectedMediaIds?.length ?? 0} 个
+                        </Typography.Text>
+                      </Space>
+                    </Form.Item>
+                  )}
 
-          <Form.Item
-            name="allow_list"
-            label="允许获取媒资列表"
-            valuePropName="checked"
-            tooltip="关闭后无法获取列表，不影响媒资播放"
-          >
-            <Switch />
-          </Form.Item>
+                  <Form.Item
+                    name="allow_list"
+                    label="允许获取媒资列表"
+                    valuePropName="checked"
+                    tooltip="关闭后无法获取列表，不影响媒资播放"
+                  >
+                    <Switch />
+                  </Form.Item>
 
-          <Form.Item
-            name="template_ids"
-            label="允许播放的转码产物"
-            tooltip="默认全部模板"
-          >
-            <Select
-              mode="multiple"
-              allowClear
-              placeholder="默认不限制"
-              options={templateOptions}
-              optionFilterProp="label"
-            />
-          </Form.Item>
+                  <Form.Item
+                    name="template_ids"
+                    label="允许播放的转码产物"
+                    tooltip="默认全部模板"
+                  >
+                    <Select
+                      mode="multiple"
+                      allowClear
+                      placeholder="默认不限制"
+                      options={templateOptions}
+                      optionFilterProp="label"
+                    />
+                  </Form.Item>
 
-          <Form.Item
-            name="subtitles"
-            label="允许查看字幕"
-            valuePropName="checked"
-            tooltip="关闭后用户无法访问字幕"
-          >
-            <Switch />
-          </Form.Item>
+                  <Form.Item
+                    name="subtitles"
+                    label="允许查看字幕"
+                    valuePropName="checked"
+                    tooltip="关闭后用户无法访问字幕"
+                  >
+                    <Switch />
+                  </Form.Item>
 
-          <Form.Item
-            name="lyrics"
-            label="允许查看歌词"
-            valuePropName="checked"
-            tooltip="关闭后用户无法访问 TTML 歌词"
-          >
-            <Switch />
-          </Form.Item>
-        </Form>
+                  <Form.Item
+                    name="lyrics"
+                    label="允许查看歌词"
+                    valuePropName="checked"
+                    tooltip="关闭后用户无法访问 TTML 歌词"
+                  >
+                    <Switch />
+                  </Form.Item>
+
+                  <Form.Item
+                    name="allow_original"
+                    label="允许访问未转码媒资"
+                    valuePropName="checked"
+                    tooltip="开启后可获取未转码的原视频 / 原音频文件"
+                  >
+                    <Switch />
+                  </Form.Item>
+                </Form>
+              ),
+            },
+          ]}
+        />
       </Modal>
 
       <Modal
@@ -1022,6 +1048,8 @@ export function UsersManager() {
         width={860}
         onOk={confirmMediaPicker}
         onCancel={() => setMediaPickerOpen(false)}
+        maskClosable={false}
+        keyboard={false}
         destroyOnHidden
         okText="确定"
       >
@@ -1047,6 +1075,8 @@ export function UsersManager() {
         confirmLoading={pwdSaving}
         onOk={() => void submitResetPassword()}
         onCancel={() => setPwdTargetOpen(false)}
+        maskClosable={false}
+        keyboard={false}
         destroyOnHidden
         okText="重置"
       >

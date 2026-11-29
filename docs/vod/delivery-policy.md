@@ -15,9 +15,10 @@
 |---|---|
 | 允许播放范围 | 指定分类（含子孙）/ 指定媒资 / 全部 / 一条都不给 |
 | 允许获取列表 | 开 = 按播放范围展示列表；关 = 不返回列表，但范围内媒资仍可按 ID 播放 |
-| 并发数 / 并发模式 | 在编辑用户里配，不并入分发策略面板 |
+| 并发数 / 并发模式 | 在用户弹窗的「分发策略」Tab 里配（与基础信息分 Tab，保存时一次提交） |
 | 允许播放的转码产物 | 从转码模板取白名单（空 = 不限制） |
 | 字幕可访问性 | 可拿 / 不可拿两态（暂定） |
+| 未转码原文件（ADR-0026） | 关 = 不开放；开 = 原视频 / 原音频作为独立「清晰度」`original`，走签名地址直出 |
 
 之所以由管理端配：分发端登录靠 JWT，`sub` 就是播放端用户，策略挂用户即可「改完下一个请求生效」，不需要编进 token（§2）。
 
@@ -60,7 +61,8 @@ SDK 侧只消费结果，不感知配置，行为约定见 §9；SDK 文档同�
   },
   "allow_list": true,            // true | false；false = 不返回列表，但仍可播放
   "template_ids": null,          // null 或 [] = 不限制；非空 = 转码模板白名单
-  "subtitles": true              // true | false
+  "subtitles": true,             // true | false
+  "allow_original": false        // ADR-0026：缺省 false = 不开放原文件
 }
 ```
 
@@ -76,8 +78,9 @@ SDK 侧只消费结果，不感知配置，行为约定见 §9；SDK 文档同�
 | `allow_list` 缺失 / 非布尔 | 按 `true` 处理 |
 | `template_ids` 非数组 / 含非字符串 | 丢弃非法项；结果为空 → 视为不限制 |
 | `subtitles` 非布尔 | 按 `true` 处理 |
+| `allow_original` 缺失 / 非布尔 | 按 `false` 处理 |
 
-**默认值全部是最宽松**，所以「升级代码」这件事本身不改变任何用户的可播内容。
+除 `allow_original` 外默认值全部是最宽松，所以「升级代码」本身不改变任何用户的可播内容。原文件是新增权限，缺省关闭。
 
 ## 4. 生效规则（分发端逐层）
 
@@ -88,6 +91,7 @@ SDK 侧只消费结果，不感知配置，行为约定见 §9；SDK 文档同�
 | `POST /v1/media/{id}/play` | 播放范围外 → 404；范围内但**没有任何允许的产物** → 403 | `403 forbidden`，code `template_not_allowed`；不受 `allow_list` 影响 |
 | 清单 / 子清单 / 密钥 | 签名 token 里的 `tpl` 必须命中策略 | `403 forbidden`（`template_not_allowed`）；`tpl=""`（旧布局）在 `template_ids` 非空时一律拒绝 |
 | `.vtt` 字幕 | `subtitles=false` | `403 forbidden`，code `subtitle_not_allowed`；`play` 不再下发轨道的 `url`（`subtitles[]` 仍返回轨道元信息，`url` 为空字符串），播放端因此不提供字幕菜单 |
+| 未转码原文件（ADR-0026） | `allow_original=false` 或媒资无 `source_key` | `403 template_not_allowed` / `404 not_found`；打开后 `play` 多一项 `templates[].id="original"`，`manifest_url` 指向签名原文件地址 |
 
 补充规则：
 
@@ -98,6 +102,7 @@ SDK 侧只消费结果，不感知配置，行为约定见 §9；SDK 文档同�
 5. **引用被删**：读路径忽略失效 ID。`mode=categories` / `mode=media` 集合清空 → 不可播任何媒资（列表空）；`template_ids` 失效项清空 → 不限制。**刻意不对称**：播放范围写错最多是「看不到」，模板白名单写错不能反手放开。
 6. **并发**：新建会话前判定——`concurrency_mode=unlimited` 或 `max_concurrent_sessions=0` → 不检查；否则 `CountActiveSessions ≥ 上限` → `409 session_limit`。复用已有会话（幂等分支）不受影响。
 7. **封禁 / 重置口令**：`status` 与吊销语义不变（ADR-0007），策略不参与。
+8. **原文件（ADR-0026）**：`allow_original=true` 时原文件按独立产物处理，不受 `template_ids` 约束；`play` 指定 `template_id="original"` 拿到签名原文件地址。未转码但有原文件的媒资也进入列表、详情 `playable=true`；端点每次按会话反查用户策略，策略关闭后立即 403。签名 URL 的有效期与分片口径一致，字节不经过分发端。
 
 ## 5. 并发校验的顺序与成本
 

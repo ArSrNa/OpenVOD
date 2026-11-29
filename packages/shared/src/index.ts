@@ -31,6 +31,14 @@ export const TOKEN_TYPES = {
 
 export type TokenType = (typeof TOKEN_TYPES)[keyof typeof TOKEN_TYPES];
 
+/**
+ * 未转码原文件的伪产物 ID（ADR-0026）：play 的 `templates[]` / `template_id` 用它表示 original/ 下的原始文件。
+ * 真实模板 ID 是 cuid（`c[a-z0-9]{20,}`），两者不会冲突。
+ */
+export const ORIGINAL_PRODUCT_ID = "original";
+/** 原文件在清晰度列表里的展示名 */
+export const ORIGINAL_PRODUCT_NAME = "原文件";
+
 // 存储布局（spec.md §1，取代 ADR-0005 旧 raw/hls/sub/thumb 布局）：
 // 全局 root 前缀（STORAGE_ROOT_PREFIX）由存储适配层统一拼接（packages/storage rootPrefix），
 // 这里的键均为不含 root 的相对键；分区直接挂在 root 下。

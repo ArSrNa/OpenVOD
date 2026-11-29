@@ -147,6 +147,7 @@ type Media struct {
 	Title           string         `db:"title"`
 	Status          string         `db:"status"`
 	MediaType       string         `db:"media_type"` // 媒资类型（ADR-0023）：分发策略按类型过滤
+	SourceKey       sql.NullString `db:"source_key"` // original/ 原始文件键（ADR-0026：允许时可签名直出）
 	CategoryID      sql.NullString `db:"category_id"` // 用户级分发策略的分类判定（ADR-0022）
 	CustomData      sql.NullString `db:"custom_data"`
 	DurationMs      sql.NullInt64  `db:"duration_ms"`
@@ -158,7 +159,7 @@ type Media struct {
 func (s *Store) MediaByID(ctx context.Context, id string) (*Media, error) {
 	var m Media
 	err := s.db.GetContext(ctx, &m,
-		`SELECT id, title, status, media_type, category_id, custom_data, duration_ms, poster_key, probe, product_settings
+		`SELECT id, title, status, media_type, source_key, category_id, custom_data, duration_ms, poster_key, probe, product_settings
 		   FROM media WHERE id = ? LIMIT 1`, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -169,13 +170,27 @@ func (s *Store) MediaByID(ctx context.Context, id string) (*Media, error) {
 	return &m, nil
 }
 
-/** ListReady 上架可播列表（status=READY；ADR-0010「仅上架 ready 项」）
- *  排序回退链：发布时间 → 自定义上传时间（管理端可设置，spec.md §3.1）→ 入库时间 */
+/**
+ * ListReady 上架可播列表（status=READY；ADR-0010「仅上架 ready 项」）
+ * 排序回退链：发布时间 → 自定义上传时间（管理端可设置，spec.md §3.1）→ 入库时间
+ */
 func (s *Store) ListReady(ctx context.Context, limit int) ([]Media, error) {
+	return s.ListMedia(ctx, limit, false)
+}
+
+/**
+ * ListMedia 可播列表；includeOriginal=true 时把有原文件但未转码的媒资一并返回（ADR-0026）。
+ * 只包含 UPLOADED / PROBING / TRANSCODING / FAILED 这类「尚未产出 HLS」的状态，ARCHIVED 永不返回。
+ */
+func (s *Store) ListMedia(ctx context.Context, limit int, includeOriginal bool) ([]Media, error) {
 	rows := []Media{}
+	where := `status = 'READY'`
+	if includeOriginal {
+		where = `status = 'READY' OR (source_key IS NOT NULL AND source_key <> '' AND status <> 'ARCHIVED')`
+	}
 	err := s.db.SelectContext(ctx, &rows,
-		`SELECT id, title, status, media_type, category_id, custom_data, duration_ms, poster_key, probe, product_settings
-		   FROM media WHERE status = 'READY'
+		`SELECT id, title, status, media_type, source_key, category_id, custom_data, duration_ms, poster_key, probe, product_settings
+		   FROM media WHERE `+where+`
 		  ORDER BY COALESCE(published_at, uploaded_at, created_at) DESC, id DESC
 		  LIMIT ?`, limit)
 	if err != nil {

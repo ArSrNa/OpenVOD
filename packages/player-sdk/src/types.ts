@@ -75,7 +75,8 @@ export interface PlaybackSubtitle extends MediaSubtitle {
   url: string;
 }
 
-/** 清晰度选项 = 该媒资实际存在、且管理端对播放端展示的模板产物（旧布局为 `[]`） */
+/** 清晰度选项 = 该媒资实际存在、且管理端对播放端展示的模板产物（旧布局为 `[]`）；
+ * `id="original"` 是未转码原文件（ADR-0026），宿主按 `template_id` 分流，不交给 HLS 播放器 */
 export interface PlaybackTemplate {
   id: string;
   /** 模板行已删除（历史产物）为 null */

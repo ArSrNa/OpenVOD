@@ -347,6 +347,7 @@ export function summarizePolicy(policy: unknown): Record<string, unknown> | null
     allow_list?: unknown;
     template_ids?: unknown;
     subtitles?: unknown;
+    allow_original?: unknown;
   };
   return {
     list_mode: p.list_scope?.mode ?? "all",
@@ -355,6 +356,7 @@ export function summarizePolicy(policy: unknown): Record<string, unknown> | null
     allow_list: p.allow_list !== false,
     template_count: Array.isArray(p.template_ids) ? p.template_ids.length : 0,
     subtitles: p.subtitles !== false,
+    allow_original: p.allow_original === true,
   };
 }
 

@@ -30,6 +30,7 @@ var sqliteDDL = []string{
 		title TEXT NOT NULL,
 		status TEXT NOT NULL,
 		media_type TEXT NOT NULL DEFAULT 'VIDEO',
+		source_key TEXT,
 		category_id TEXT,
 		probe JSONB,
 		custom_data JSONB,
@@ -132,13 +133,13 @@ func seedPrismaRows(t *testing.T, db *sql.DB) {
 	for _, q := range []string{
 		`INSERT INTO users (id, username, password_hash, display_name, status, max_concurrent_sessions, last_login_at, created_at, updated_at)
 		 VALUES ('u1','alice','hash',NULL,'ACTIVE',3,1792231200000,1790000000000,1790000000000)`,
-		// m1 无 published_at → 用 uploaded_at；m2 published_at 更晚；m3 非 READY 不出现
-		`INSERT INTO media (id, title, status, probe, custom_data, product_settings, duration_ms, poster_key, published_at, uploaded_at, created_at, updated_at)
-		 VALUES ('m1','旧片','READY','{"width":1920}','{"category":{"name":"其他"}}','{"visible_template_ids":["t1"],"default_template_id":"t1"}',60000,'cover/m1.jpg',NULL,1790000000000,1780000000000,1780000000000)`,
+		// m1 无 published_at → 用 uploaded_at；m2 published_at 更晚；m3 非 READY 但有原文件
+		`INSERT INTO media (id, title, status, source_key, probe, custom_data, product_settings, duration_ms, poster_key, published_at, uploaded_at, created_at, updated_at)
+		 VALUES ('m1','旧片','READY','original/m1.mp4','{"width":1920}','{"category":{"name":"其他"}}','{"visible_template_ids":["t1"],"default_template_id":"t1"}',60000,'cover/m1.jpg',NULL,1790000000000,1780000000000,1780000000000)`,
 		`INSERT INTO media (id, title, status, probe, custom_data, duration_ms, poster_key, published_at, uploaded_at, created_at, updated_at)
 		 VALUES ('m2','新片','READY',NULL,NULL,90000,NULL,1791000000000,NULL,1780000000000,1780000000000)`,
-		`INSERT INTO media (id, title, status, created_at, updated_at)
-		 VALUES ('m3','转码中','TRANSCODING',1780000000000,1780000000000)`,
+		`INSERT INTO media (id, title, status, source_key, created_at, updated_at)
+		 VALUES ('m3','转码中','TRANSCODING','original/m3.mp4',1780000000000,1780000000000)`,
 		`INSERT INTO media_subtitles (id, media_id, lang, label, is_default, status, storage_key, created_at, updated_at)
 		 VALUES ('s1','m1','zh','中文',1,'READY','subtitle/m1/s1.vtt',1780000000000,1780000000000)`,
 		`INSERT INTO media_subtitles (id, media_id, lang, label, is_default, status, storage_key, created_at, updated_at)
@@ -224,6 +225,16 @@ func TestSQLiteReadsPrismaRows(t *testing.T) {
 	}
 	if len(ready) != 2 || ready[0].ID != "m2" || ready[1].ID != "m1" {
 		t.Fatalf("ListReady 顺序应按 COALESCE(published_at, uploaded_at, created_at) 倒序: %+v", ready)
+	}
+	if !m.SourceKey.Valid || m.SourceKey.String != "original/m1.mp4" {
+		t.Fatalf("source_key 应可读: %+v", m.SourceKey)
+	}
+	withOriginal, err := st.ListMedia(ctx, 10, true)
+	if err != nil {
+		t.Fatalf("ListMedia(includeOriginal): %v", err)
+	}
+	if len(withOriginal) != 3 {
+		t.Fatalf("includeOriginal 应额外带上未转码但有原文件的 m3: %+v", withOriginal)
 	}
 
 	subs, err := st.ReadySubtitles(ctx, "m1")

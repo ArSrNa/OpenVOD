@@ -28,6 +28,7 @@ const GROUPS: { key: string; title: string; items: OssItem[] }[] = [
       { name: "@ant-design/v5-patch-for-react-19", homepage: "https://github.com/ant-design/ant-design", version: "^1.0.3", license: "MIT", usage: "antd v5 适配 React 19 的兼容补丁" },
       { name: "@tanstack/react-query", homepage: "https://github.com/TanStack/query", version: "^5.62.0", license: "MIT", usage: "服务端状态与数据请求" },
       { name: "better-auth", homepage: "https://github.com/better-auth/better-auth", version: "^1.2.0", license: "MIT", usage: "管理端鉴权（OIDC + 邮箱密码）" },
+      { name: "@uimaxbai/am-lyrics", homepage: "https://github.com/binimum/am-lyrics", version: "^1.9.2", license: "MPL-2.0", usage: "TTML 歌词逐字渲染（管理端预览 / 播放端歌词）" },
     ],
   },
   {

@@ -59,6 +59,7 @@ interface UserDistributionPolicy {
   subtitles?: boolean;
   lyrics?: boolean;
   media_types?: ("VIDEO" | "AUDIO")[];
+  allow_original?: boolean;
 }
 
 interface UserItem {
@@ -99,6 +100,7 @@ interface PolicyFormValues {
   subtitles: boolean;
   lyrics: boolean;
   media_types: ("VIDEO" | "AUDIO")[];
+  allow_original: boolean;
 }
 
 interface CategoryOption {
@@ -112,6 +114,7 @@ interface CategoryOption {
 interface TemplateOption {
   id: string;
   name: string;
+  kind: "VIDEO" | "AUDIO";
 }
 
 interface MediaOption {
@@ -260,10 +263,12 @@ export function UsersManager() {
     const types = selectedMediaTypes?.length ? selectedMediaTypes : (["VIDEO", "AUDIO"] as const);
     return buildCategoryTree(options.categories.filter((c) => types.includes(c.kind)));
   }, [options.categories, selectedMediaTypes]);
-  const templateOptions = useMemo(
-    () => options.templates.map((t) => ({ value: t.id, label: t.name })),
-    [options.templates],
-  );
+  const templateOptions = useMemo(() => {
+    const types = selectedMediaTypes?.length ? selectedMediaTypes : (["VIDEO", "AUDIO"] as const);
+    return options.templates
+      .filter((t) => types.includes(t.kind))
+      .map((t) => ({ value: t.id, label: t.name }));
+  }, [options.templates, selectedMediaTypes]);
 
   const openCreate = () => {
     setEditing(null);
@@ -351,6 +356,7 @@ export function UsersManager() {
       subtitles: policy?.subtitles !== false,
       lyrics: policy?.lyrics !== false,
       media_types: policy?.media_types?.length ? policy.media_types : ["VIDEO", "AUDIO"],
+      allow_original: policy?.allow_original === true,
     });
     setPolicyOpen(true);
   };
@@ -386,6 +392,7 @@ export function UsersManager() {
         subtitles: values.subtitles,
         lyrics: values.lyrics,
         media_types: values.media_types,
+        allow_original: values.allow_original,
       };
       const res = await fetch(`/api/admin/users/${policyTarget.id}`, {
         method: "PATCH",
@@ -593,6 +600,7 @@ export function UsersManager() {
         else tags.push("全部模板");
         if (policy?.subtitles === false) tags.push("无字幕");
         if (policy?.lyrics === false) tags.push("无歌词");
+        if (policy?.allow_original === true) tags.push("可访问原文件");
         const types = policy?.media_types;
         if (types?.length === 1) tags.push(types[0] === "AUDIO" ? "仅音频" : "仅视频");
         return (
@@ -924,6 +932,13 @@ export function UsersManager() {
                 { value: "AUDIO", label: "音频" },
               ]}
               placeholder="视频 / 音频"
+              onChange={(types: ("VIDEO" | "AUDIO")[]) => {
+                const selected: string[] = policyForm.getFieldValue("template_ids") ?? [];
+                const visible = new Set(
+                  options.templates.filter((t) => types.includes(t.kind)).map((t) => t.id),
+                );
+                policyForm.setFieldValue("template_ids", selected.filter((id) => visible.has(id)));
+              }}
             />
           </Form.Item>
 
@@ -1010,6 +1025,15 @@ export function UsersManager() {
             label="允许查看歌词"
             valuePropName="checked"
             tooltip="关闭后用户无法访问 TTML 歌词"
+          >
+            <Switch />
+          </Form.Item>
+
+          <Form.Item
+            name="allow_original"
+            label="允许访问未转码媒资"
+            valuePropName="checked"
+            tooltip="开启后可获取未转码的原视频 / 原音频文件"
           >
             <Switch />
           </Form.Item>

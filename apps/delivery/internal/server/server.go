@@ -38,6 +38,12 @@ import (
 	"openvod/apps/delivery/internal/token"
 )
 
+// originalProductID 未转码原文件的伪产物 ID（ADR-0026）：与真实模板 ID（cuid）不冲突
+const (
+	originalProductID   = "original"
+	originalProductName = "原文件"
+)
+
 // templateIDPattern 模板 ID（cuid 形状；spec.md §1.3），用于从产物前缀里识别模板子树
 var templateIDPattern = regexp.MustCompile(`^c[a-z0-9]{20,}$`)
 
@@ -116,6 +122,8 @@ func New(o Options) http.Handler {
 		// 子清单：`{variant}/index.m3u8` 可能含子目录（如 720p/index.m3u8），故用通配
 		r.Get("/media/{id}/manifest/*", a.handleManifestVariant)
 		r.Get("/media/{id}/key", a.handleKey)
+		// 未转码原文件（ADR-0026）：签名 token + 会话 / 策略校验后 302 到对象存储预签名 URL，字节不经分发端
+		r.Get("/media/{id}/original", a.handleOriginal)
 		// 字幕 VTT（token(v)；spec.md §7.5）：未带 / 非法 / 已吊销 token 一律 403（P0 门禁）
 		r.Get("/media/{id}/subtitles/{trackId}.vtt", a.handleSubtitle)
 		// TTML 歌词（token(l)；ADR-0024）：与字幕分开的独立端点
@@ -189,7 +197,7 @@ func (a *api) handleMediaList(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, contracts.PageResponse{Items: []contracts.Item{}, NextCursor: nil})
 		return
 	}
-	rows, err := a.o.DB.ListReady(ctx, limit)
+	rows, err := a.o.DB.ListMedia(ctx, limit, scope.OriginalAllowed())
 	if err != nil {
 		a.o.Logger.Error("查询媒资列表失败", "err", err)
 		writeError(w, http.StatusInternalServerError, contracts.Internal, "查询媒资失败")
@@ -202,7 +210,8 @@ func (a *api) handleMediaList(w http.ResponseWriter, r *http.Request) {
 		if !scope.AllowsMediaType(rows[i].MediaType) || !scope.AllowsMedia(rows[i].ID, rows[i].CategoryID.String) {
 			continue
 		}
-		if len(scope.policy.TemplateIDs) > 0 && !a.mediaHasAllowedProduct(ctx, &rows[i], scope.policy.TemplateIDs) {
+		if (len(scope.policy.TemplateIDs) > 0 || scope.OriginalAllowed()) &&
+			!a.mediaHasAllowedProduct(ctx, &rows[i], scope.policy.TemplateIDs, scope.OriginalAllowed()) {
 			continue
 		}
 		items = append(items, a.mediaListItem(ctx, &rows[i]))
@@ -244,7 +253,7 @@ func (a *api) handleMediaDetail(w http.ResponseWriter, r *http.Request) {
 		Title:      media.Title,
 		Status:     media.Status,
 		MediaType:  contracts.MediaType(media.MediaType),
-		Playable:   media.Status == "READY",
+		Playable:   media.Status == "READY" || (scope.OriginalAllowed() && hasOriginalFile(media)),
 		DurationMS: nullableInt(media.DurationMs),
 		Probe:      parseProbe(media.Probe),
 		Subtitles:  make([]contracts.Subtitle, 0, len(subs)),
@@ -321,10 +330,6 @@ func (a *api) handlePlay(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, contracts.Internal, "查询媒资失败")
 		return
 	}
-	if media.Status != "READY" {
-		writeError(w, http.StatusConflict, contracts.NotPlayable, "媒资尚未就绪（转码中或失败）")
-		return
-	}
 	// 播放范围外：与详情一致返回 404（不泄露存在性），知道 ID 也绕不过去
 	if !scope.AllowsMediaType(media.MediaType) || !scope.AllowsMedia(media.ID, media.CategoryID.String) {
 		writeError(w, http.StatusNotFound, contracts.NotFound, "媒资不存在")
@@ -336,27 +341,60 @@ func (a *api) handlePlay(w http.ResponseWriter, r *http.Request) {
 	if explicitTpl {
 		requestedTpl = *req.TemplateID // 显式指定；空串 = 显式请求旧布局产物（无模板段）
 	}
-	resolution, err := a.resolveTemplate(ctx, mediaID, requestedTpl, explicitTpl,
-		parseProductSettings(media.ProductSettings.String), scope.policy.TemplateIDs)
-	if err != nil {
-		var tna *templateNotAllowedError
-		if errors.As(err, &tna) {
-			writeError(w, http.StatusForbidden, contracts.TemplateNotAllowed, tna.Error())
-			return
-		}
-		var npe *notPlayableError
-		if errors.As(err, &npe) {
-			writeError(w, http.StatusConflict, contracts.NotPlayable, npe.Error())
-			return
-		}
-		a.o.Logger.Error("产物探测失败", "err", err, "media_id", mediaID)
-		writeError(w, http.StatusInternalServerError, contracts.Internal, "产物探测失败")
+	// 原文件是独立产物（ADR-0026）：不受模板白名单约束，只受 allow_original 约束
+	originalOK := scope.OriginalAllowed() && hasOriginalFile(media)
+	requestedOriginal := explicitTpl && requestedTpl == originalProductID
+	if requestedOriginal && !originalOK {
+		writeError(w, http.StatusForbidden, contracts.TemplateNotAllowed, "该账号不允许访问未转码原文件")
 		return
 	}
-	tpl := resolution.selected
-	templates := resolution.items
-	if templates == nil {
-		templates = []contracts.PlaybackTemplate{} // 旧布局：恒为空数组，不外泄 null（契约约定）
+	if media.Status != "READY" && (!originalOK || (explicitTpl && !requestedOriginal)) {
+		writeError(w, http.StatusConflict, contracts.NotPlayable, "媒资尚未就绪（转码中或失败）")
+		return
+	}
+
+	tpl := ""
+	templates := []contracts.PlaybackTemplate{}
+	useOriginal := requestedOriginal || (originalOK && media.Status != "READY")
+	if media.Status == "READY" {
+		// 选原文件时仍列举 HLS 产物，让 templates[] 保留可切回的清晰度
+		listRequested, listExplicit := requestedTpl, explicitTpl
+		if useOriginal {
+			listRequested, listExplicit = "", false
+		}
+		resolution, err := a.resolveTemplate(ctx, mediaID, listRequested, listExplicit,
+			parseProductSettings(media.ProductSettings.String), scope.policy.TemplateIDs)
+		if err != nil && !useOriginal { // 已选原文件时列举失败不致命：templates[] 只少几项可切回的清晰度
+			var tna *templateNotAllowedError
+			var npe *notPlayableError
+			noProduct := errors.As(err, &tna) || errors.As(err, &npe)
+			if noProduct && originalOK && !explicitTpl {
+				useOriginal = true // 没有可用 HLS 产物 → 原文件作为唯一选项
+			} else if errors.As(err, &tna) {
+				writeError(w, http.StatusForbidden, contracts.TemplateNotAllowed, err.Error())
+				return
+			} else if errors.As(err, &npe) {
+				writeError(w, http.StatusConflict, contracts.NotPlayable, err.Error())
+				return
+			} else {
+				a.o.Logger.Error("产物探测失败", "err", err, "media_id", mediaID)
+				writeError(w, http.StatusInternalServerError, contracts.Internal, "产物探测失败")
+				return
+			}
+		}
+		if !useOriginal {
+			tpl = resolution.selected
+			templates = resolution.items
+			if templates == nil {
+				templates = []contracts.PlaybackTemplate{} // 旧布局：恒为空数组，不外泄 null
+			}
+		}
+	}
+	if useOriginal {
+		tpl = originalProductID
+		templates = withOriginalTemplate(templates, true)
+	} else if originalOK {
+		templates = withOriginalTemplate(templates, false)
 	}
 
 	now := a.o.Now()
@@ -407,8 +445,12 @@ func (a *api) handlePlay(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, contracts.Internal, "签发播放凭证失败")
 		return
 	}
-	manifestURL := fmt.Sprintf("%s/v1/media/%s/manifest/master.m3u8?t=%s&tpl=%s",
-		a.publicBase(ctx), url.PathEscape(mediaID), url.QueryEscape(tok), url.QueryEscape(tpl))
+	resource := "manifest/master.m3u8"
+	if tpl == originalProductID {
+		resource = "original"
+	}
+	manifestURL := fmt.Sprintf("%s/v1/media/%s/%s?t=%s&tpl=%s",
+		a.publicBase(ctx), url.PathEscape(mediaID), resource, url.QueryEscape(tok), url.QueryEscape(tpl))
 
 	subtitles, err := a.signSubtitleURLs(ctx, mediaID, uid, scope.SubtitlesAllowed(), now)
 	if err != nil {
@@ -496,6 +538,31 @@ func buildPlaybackTemplates(candidates []string, refs map[string]store.TemplateR
 			}
 		}
 		return strings.Compare(x.ID, y.ID)
+	})
+	return out
+}
+
+/** hasOriginalFile 该媒资有可用的原始文件键（ADR-0026） */
+func hasOriginalFile(m *store.Media) bool {
+	return m.SourceKey.Valid && m.SourceKey.String != ""
+}
+
+/**
+ * withOriginalTemplate 把原文件作为一项清晰度追加到 templates[]（ADR-0026）：
+ * selected=true 时原文件是本次播放源，清掉其它项的 is_default 并打在自己身上；
+ * 始终排在 HLS 产物之后，避免改变既有列表首项的自动选择语义。
+ */
+func withOriginalTemplate(items []contracts.PlaybackTemplate, selected bool) []contracts.PlaybackTemplate {
+	out := make([]contracts.PlaybackTemplate, 0, len(items)+1)
+	for _, item := range items {
+		if selected {
+			item.IsDefault = false
+		}
+		out = append(out, item)
+	}
+	name := originalProductName
+	out = append(out, contracts.PlaybackTemplate{
+		ID: originalProductID, Name: &name, IsDefault: selected,
 	})
 	return out
 }
@@ -898,6 +965,60 @@ func (a *api) handleKey(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(cek)
 }
 
+// ---- 未转码原文件（ADR-0026） ----
+
+/**
+ * handleOriginal 输出 original/ 下的原始文件地址。
+ *
+ * 校验顺序：typ=m token + mid 绑定 + 会话有效（authorize）→ tpl 必须为 original →
+ * 会话反查用户策略允许原文件 → 媒资行带 source_key → 签名 GET URL 302 直出。
+ * 视频字节不经分发端（P0），与分片一致受签名 URL 的 TTL 约束；响应本身 no-store。
+ */
+func (a *api) handleOriginal(w http.ResponseWriter, r *http.Request) {
+	mediaID := chi.URLParam(r, "id")
+	p, ok := a.authorize(w, r, token.TypeManifest, mediaID)
+	if !ok {
+		return
+	}
+	if r.URL.Query().Get("tpl") != originalProductID {
+		writeError(w, http.StatusForbidden, contracts.BadToken, "原文件地址无效")
+		return
+	}
+	ctx := r.Context()
+	row, err := a.o.DB.SessionUserPolicy(ctx, p.Sid, mediaID, a.o.Now())
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusForbidden, contracts.BadToken, "播放会话已过期或被吊销")
+		return
+	}
+	if err != nil {
+		a.o.Logger.Error("查询会话用户失败", "err", err)
+		writeError(w, http.StatusInternalServerError, contracts.Internal, "查询用户分发策略失败")
+		return
+	}
+	if !parseDistributionPolicy(row.DistributionPolicy.String).AllowOriginal {
+		writeError(w, http.StatusForbidden, contracts.TemplateNotAllowed, "该账号不允许访问未转码原文件")
+		return
+	}
+	media, err := a.o.DB.MediaByID(ctx, mediaID)
+	if errors.Is(err, store.ErrNotFound) || (err == nil && !hasOriginalFile(media)) {
+		writeError(w, http.StatusNotFound, contracts.NotFound, "原始文件不存在")
+		return
+	}
+	if err != nil {
+		a.o.Logger.Error("查询媒资失败", "err", err, "media_id", mediaID)
+		writeError(w, http.StatusInternalServerError, contracts.Internal, "查询媒资失败")
+		return
+	}
+	u, err := a.o.Blob.PresignGet(ctx, media.SourceKey.String, time.Duration(a.o.Cfg.ManifestTTLSec)*time.Second)
+	if err != nil {
+		a.o.Logger.Error("原文件签名失败", "err", err, "media_id", mediaID)
+		writeError(w, http.StatusInternalServerError, contracts.Internal, "生成原文件地址失败")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	http.Redirect(w, r, u, http.StatusFound)
+}
+
 // ---- 字幕（token(v)；spec.md §7.5 / ADR-0009） ----
 
 /**
@@ -1125,7 +1246,10 @@ func (a *api) buildScope(ctx context.Context, policy distributionPolicy) distrib
 }
 
 /** mediaHasAllowedProduct 该媒资是否有用户允许的产物（列表过滤用；探测失败不隐藏，可用性优先） */
-func (a *api) mediaHasAllowedProduct(ctx context.Context, m *store.Media, allowed []string) bool {
+func (a *api) mediaHasAllowedProduct(ctx context.Context, m *store.Media, allowed []string, allowOriginal bool) bool {
+	if allowOriginal && hasOriginalFile(m) {
+		return true
+	}
 	prefixes, err := a.o.Blob.ListPrefixes(ctx, proceedKey(m.ID, "", ""))
 	if err != nil {
 		a.o.Logger.Warn("列举产物失败，列表保留该媒资", "err", err, "media_id", m.ID)

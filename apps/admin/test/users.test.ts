@@ -353,6 +353,7 @@ describe("distribution policy", () => {
       subtitles: false,
       lyrics: true,
       media_types: ["VIDEO", "AUDIO"] as ("VIDEO" | "AUDIO")[],
+      allow_original: true,
     };
     const user = await createUser(
       {
@@ -401,6 +402,7 @@ describe("distribution policy", () => {
       allow_list: true,
       template_count: 1,
       subtitles: false,
+      allow_original: false,
     });
     expect(
       summarizePolicy({
@@ -414,6 +416,16 @@ describe("distribution policy", () => {
       allow_list: false,
       template_count: 0,
       subtitles: true,
+      allow_original: false,
+    });
+    expect(summarizePolicy({ allow_original: true })).toEqual({
+      list_mode: "all",
+      category_count: 0,
+      media_count: 0,
+      allow_list: true,
+      template_count: 0,
+      subtitles: true,
+      allow_original: true,
     });
   });
 });

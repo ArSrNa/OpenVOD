@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"testing"
 
+	"openvod/apps/delivery/internal/contracts"
 	"openvod/apps/delivery/internal/store"
 )
 
@@ -66,6 +67,16 @@ func TestParseDistributionPolicy(t *testing.T) {
 			raw:  `{"subtitles":false}`,
 			want: distributionPolicy{ListMode: listModeAll, AllowList: true, Subtitles: false},
 		},
+		{
+			name: "允许访问原文件",
+			raw:  `{"allow_original":true}`,
+			want: distributionPolicy{ListMode: listModeAll, AllowList: true, Subtitles: true, AllowOriginal: true},
+		},
+		{
+			name: "原文件非法值 = 不开放",
+			raw:  `{"allow_original":"yes"}`,
+			want: defaultDistributionPolicy(),
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -75,6 +86,9 @@ func TestParseDistributionPolicy(t *testing.T) {
 			}
 			if got.AllowList != tc.want.AllowList {
 				t.Fatalf("allow_list got %v, want %v", got.AllowList, tc.want.AllowList)
+			}
+			if got.AllowOriginal != tc.want.AllowOriginal {
+				t.Fatalf("allow_original got %v, want %v", got.AllowOriginal, tc.want.AllowOriginal)
 			}
 			if len(got.CategoryIDs) != len(tc.want.CategoryIDs) {
 				t.Fatalf("category ids got %v, want %v", got.CategoryIDs, tc.want.CategoryIDs)
@@ -219,5 +233,35 @@ func TestListAllowedFalse(t *testing.T) {
 	}
 	if !s.Restricted() {
 		t.Error("关闭列表应算受限")
+	}
+}
+
+func TestOriginalAllowed(t *testing.T) {
+	if (distributionScope{policy: defaultDistributionPolicy()}).OriginalAllowed() {
+		t.Error("原文件默认不开放")
+	}
+	if !(distributionScope{policy: distributionPolicy{AllowOriginal: true}}).OriginalAllowed() {
+		t.Error("打开后应允许访问原文件")
+	}
+}
+
+func TestWithOriginalTemplate(t *testing.T) {
+	name := "720p"
+	items := []contracts.PlaybackTemplate{
+		{ID: "c720p0000000000000000", Name: &name, IsDefault: true},
+	}
+	listed := withOriginalTemplate(items, false)
+	if len(listed) != 2 || listed[1].ID != originalProductID || listed[1].IsDefault {
+		t.Fatalf("原文件应追加在末尾且抢占默认前不打标: %+v", listed)
+	}
+	if !listed[0].IsDefault {
+		t.Fatal("选 HLS 产物时原文件不应改变既有默认产物")
+	}
+	selected := withOriginalTemplate(items, true)
+	if selected[0].IsDefault || !selected[1].IsDefault {
+		t.Fatalf("选原文件时应独占默认标记: %+v", selected)
+	}
+	if selected[1].Name == nil || *selected[1].Name != originalProductName {
+		t.Fatalf("原文件展示名不对: %+v", selected[1])
 	}
 }

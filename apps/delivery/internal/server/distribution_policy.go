@@ -41,6 +41,8 @@ type distributionPolicy struct {
 	Lyrics bool
 	// 允许播放的媒资类型（ADR-0025）；nil = 两类都允许
 	MediaTypes []string
+	// 是否允许访问未转码原文件（ADR-0026）；缺省 false，与升级前行为一致
+	AllowOriginal bool
 }
 
 type distributionPolicyJSON struct {
@@ -52,8 +54,9 @@ type distributionPolicyJSON struct {
 	AllowList   *bool    `json:"allow_list"`
 	TemplateIDs []string `json:"template_ids"`
 	Subtitles   *bool    `json:"subtitles"`
-	Lyrics      *bool    `json:"lyrics"`
-	MediaTypes  []string `json:"media_types"`
+	Lyrics        *bool    `json:"lyrics"`
+	MediaTypes    []string `json:"media_types"`
+	AllowOriginal *bool    `json:"allow_original"`
 }
 
 /** defaultDistributionPolicy 最宽松默认：与改造前行为逐字一致 */
@@ -67,7 +70,8 @@ func defaultDistributionPolicy() distributionPolicy {
  *   - list_scope.mode 非法 → all；categories / media 集合为空 → none；
  *   - allow_list 缺失 / 非布尔 → true；
  *   - template_ids 非数组 / 含非字符串 → 丢弃非法项，结果为空 = 不限制；
- *   - subtitles 缺失 / 非布尔 → true。
+ *   - subtitles 缺失 / 非布尔 → true；
+ *   - allow_original 缺失 / 非布尔 → false（新权限，缺省不开放）。
  */
 func parseDistributionPolicy(raw string) distributionPolicy {
 	p := defaultDistributionPolicy()
@@ -117,6 +121,9 @@ func parseDistributionPolicy(raw string) distributionPolicy {
 	}
 	if types := normalizeIDList(v.MediaTypes); len(types) > 0 {
 		p.MediaTypes = types
+	}
+	if v.AllowOriginal != nil {
+		p.AllowOriginal = *v.AllowOriginal
 	}
 	return p
 }
@@ -254,6 +261,9 @@ func (s distributionScope) AllowsMedia(mediaID, categoryID string) bool {
 
 /** ListAllowed 是否允许获取媒资列表；关闭后仍可按 ID 播放 */
 func (s distributionScope) ListAllowed() bool { return s.policy.AllowList }
+
+/** OriginalAllowed 是否允许获取未转码原文件（ADR-0026）；与模板白名单互不干涉 */
+func (s distributionScope) OriginalAllowed() bool { return s.policy.AllowOriginal }
 
 /** TemplateAllowed 该模板产物是否允许该用户播放；tpl="" 是旧布局（无模板段） */
 func (s distributionScope) TemplateAllowed(tpl string) bool {

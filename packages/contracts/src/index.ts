@@ -756,8 +756,9 @@ export const DistributionListScope = z
  *   - template_ids：null / [] = 不限制；非空 = 允许播放的转码模板白名单；
  *   - subtitles：字幕可访问性（两态）；
  *   - lyrics：TTML 歌词可访问性（两态，ADR-0024）；
- *   - media_types：允许播放的媒资类型（默认两类都允许；空数组 = 一条都不给）。
- * 分发端对 NULL / 脏值按最宽松降级，绝不让播放因策略解析失败中断。
+ *   - media_types：允许播放的媒资类型（默认两类都允许；空数组 = 一条都不给）；
+ *   - allow_original：是否允许获取未转码原文件（ADR-0026；缺省 false = 不开放）。
+ * 分发端对 NULL / 脏值按降级处理，绝不让播放因策略解析失败中断。
  */
 export const DistributionPolicy = z.object({
   list_scope: DistributionListScope.default({ mode: "all", category_ids: [], media_ids: [] }),
@@ -766,6 +767,8 @@ export const DistributionPolicy = z.object({
   subtitles: z.boolean().default(true),
   lyrics: z.boolean().default(true),
   media_types: z.array(z.enum(MEDIA_TYPES)).min(1).default(["VIDEO", "AUDIO"]),
+  /** 允许访问未转码原文件（原视频 / 原音频作为独立产物，仍走签名 URL；缺省 false） */
+  allow_original: z.boolean().default(false),
 });
 
 /** 用户 DTO（绝不包含 password_hash：管理端无查看口令哈希的入口） */
@@ -858,7 +861,7 @@ export const DistributionOptionsResponse = z.object({
       is_system: z.boolean(),
     }),
   ),
-  templates: z.array(z.object({ id: z.string(), name: z.string() })),
+  templates: z.array(z.object({ id: z.string(), name: z.string(), kind: z.enum(TEMPLATE_KINDS) })),
 });
 
 // ---- 字幕轨道管理（spec.md §7；ADR-0009）----

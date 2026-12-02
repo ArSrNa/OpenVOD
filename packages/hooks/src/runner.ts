@@ -101,6 +101,7 @@ function asString(value: unknown): string {
 export function buildHookEnv(payload: HookEventPayload, home: string): Record<string, string> {
   const values: Record<HookVariableKey, string> = {
     event: payload.event,
+    eventName: HOOK_EVENT_META[payload.event]?.label ?? "",
     eventId: payload.event_id,
     dedupeKey: asString(payload.dedupe_key),
     occurredAt: payload.occurred_at,
@@ -133,6 +134,7 @@ export function buildHookEnv(payload: HookEventPayload, home: string): Record<st
 
 const HOOK_VARIABLE_ENV: Record<HookVariableKey, string> = {
   event: "OPENVOD_EVENT",
+  eventName: "OPENVOD_EVENT_NAME",
   eventId: "OPENVOD_EVENT_ID",
   dedupeKey: "OPENVOD_DEDUPE_KEY",
   occurredAt: "OPENVOD_OCCURRED_AT",

@@ -7,6 +7,7 @@ describe("buildHookPrompt", () => {
     const text = buildHookPrompt({ events: ["media.upload.completed"] });
     expect(text).toContain("media.upload.completed");
     expect(text).toContain("OPENVOD_MEDIA_ID");
+    expect(text).toContain("OPENVOD_EVENT_NAME");
     expect(text).toContain("#!/usr/bin/env bash");
     expect(text).toContain("python3");
     expect(text.toLowerCase()).not.toContain("webhook");

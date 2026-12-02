@@ -673,7 +673,7 @@ export function HooksManager() {
       <Modal
         title={editing ? `编辑事件：${editing.name}` : "新建事件"}
         open={modalOpen}
-        width={860}
+        width={1080}
         confirmLoading={saving}
         onOk={() => void submit()}
         onCancel={() => setModalOpen(false)}

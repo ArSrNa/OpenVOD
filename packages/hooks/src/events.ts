@@ -15,6 +15,7 @@ export type HookEventProcess = "admin" | "worker";
 /** 可用变量键（实际环境变量名见 HOOK_VARIABLE_DEFS[key].env） */
 export type HookVariableKey =
   | "event"
+  | "eventName"
   | "eventId"
   | "dedupeKey"
   | "occurredAt"
@@ -46,6 +47,12 @@ export const HOOK_VARIABLE_DEFS: Record<HookVariableKey, HookVariableDef> = {
     label: "事件名",
     description: "触发本次脚本的事件名",
     example: "media.upload.completed",
+  },
+  eventName: {
+    env: "OPENVOD_EVENT_NAME",
+    label: "中文名称",
+    description: "该事件的中文名称",
+    example: "上传成功",
   },
   eventId: {
     env: "OPENVOD_EVENT_ID",
@@ -165,6 +172,7 @@ export interface HookEventMeta {
 
 const BASE_MEDIA_VARIABLES: HookVariableKey[] = [
   "event",
+  "eventName",
   "eventId",
   "occurredAt",
   "mediaId",
@@ -177,6 +185,7 @@ const BASE_MEDIA_VARIABLES: HookVariableKey[] = [
 
 const BASE_TRANSCODE_VARIABLES: HookVariableKey[] = [
   "event",
+  "eventName",
   "eventId",
   "occurredAt",
   "mediaId",

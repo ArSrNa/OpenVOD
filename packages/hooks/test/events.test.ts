@@ -143,6 +143,8 @@ describe("执行环境", () => {
     });
     const env = buildHookEnv(payload, "/tmp/hook-home");
     expect(env.HOME).toBe("/tmp/hook-home");
+    expect(env.OPENVOD_EVENT).toBe("media.upload.started");
+    expect(env.OPENVOD_EVENT_NAME).toBe("上传开始");
     expect(env.OPENVOD_MEDIA_ID).toBe("m1");
     expect(env.OPENVOD_MEDIA_TYPE).toBe("AUDIO");
     expect(env.OPENVOD_SOURCE_SIZE).toBe("");

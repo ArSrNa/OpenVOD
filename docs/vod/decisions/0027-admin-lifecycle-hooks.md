@@ -46,14 +46,9 @@ Q1–Q7 已按用户拍板关闭：
 
 ```text
 事件管理
-├─ 转码事件
-│  ├─ 转码发起（transcode.started）
-│  ├─ 转码结束（transcode.completed）
-│  └─ 转码失败（transcode.failed）
-└─ 媒资事件
-   ├─ 上传开始（media.upload.started）
-   ├─ 上传成功（media.upload.completed）
-   └─ 上传失败（media.upload.failed）
+├─ 转码事件（发起 / 结束 / 失败 / 取消）
+├─ 媒资事件（上传 / 更新 / 元数据 / 字幕 / 歌词 / 产物 / 删除）
+└─ 用户事件（创建 / 更新 / 会话吊销 / 删除）
 ```
 
 「转码发起」按 **worker 认领并开始执行** 定义（`transcode.started`）；管理端提交是同步操作，调用方已经拿到 `job_id`，不单独发事件。如果之后要「已提交」通知，再加 `transcode.queued`（admin 进程执行）。
@@ -87,11 +82,33 @@ Q1–Q7 已按用户拍板关闭：
 
 - 转码终态事件的埋点必须覆盖 `claim` 内的收尾路径（租约过期后的取消请求、超过重试上限）与 `executor` 的 `DONE` / catch，不能只挂在 `runOnce` 的 catch 上；`claim` 目前对这两种收尾只返回 `null`，实现时要让它带回「刚收尾的任务」或加回调。
 
-首版 UI 只放上面 6 个。以下事件保留在注册表 / API，但暂不放进首版菜单：
+### 2026-12-02 追加：媒资、用户与转码取消
 
-- `media.upload.aborted`：用户主动取消上传（与失败分开）。
-- `media.deleted`：媒资删除成功。
-- `transcode.cancelled`：任务被取消，不是故障。
+首版 6 个之外，以下事件同时进菜单并完成埋点；`media.upload.aborted`、`media.deleted`、`transcode.cancelled` 也从「仅 API」转为菜单可见。
+
+| 模块 | 界面名称 | 事件名 | 执行进程 | 触发点 | 关键变量 |
+|---|---|---|---|---|---|
+| 媒资 | 上传取消 | `media.upload.aborted` | admin | `upload/abort` 且原因为取消 | 上传变量 + error |
+| 媒资 | 媒资更新 | `media.updated` | admin | `PATCH /media/{id}` 成功 | media.*、changes |
+| 媒资 | 元数据就绪 | `media.metadata.ready` | admin | ffprobe 摘要写回媒资 | media.*、duration_ms / width / height、probe_key |
+| 媒资 | 字幕变更 | `media.subtitle.changed` | admin | 字幕轨道增删改 / 文本覆盖 | media.*、track.*、action、is_default、content_version |
+| 媒资 | 歌词变更 | `media.lyrics.changed` | admin | 歌词轨道增删改 / 文本覆盖 | media.*、track.*、action、is_default、content_version |
+| 媒资 | 产物展示变更 | `media.product_settings.updated` | admin | 保存产物展示范围 / 默认产物 | media.*、visible_template_ids、default_template_id |
+| 媒资 | 产物删除 | `media.products.deleted` | admin | 删除某模板的转码产物 | media.*、template_id、objects、bytes |
+| 媒资 | 媒资删除 | `media.deleted` | admin | 媒资删除成功 | 上传变量 |
+| 转码 | 转码取消 | `transcode.cancelled` | worker / admin | 执行中取消由 worker 收尾；排队任务由 admin 直接置 `CANCELLED` | 转码变量 + error |
+| 用户 | 用户创建 | `user.created` | admin | 播放端用户创建成功 | user.* |
+| 用户 | 用户更新 | `user.updated` | admin | 展示名 / 状态 / 并发 / 策略 / 口令变更 | user.*、changes、revoked_sessions |
+| 用户 | 会话吊销 | `user.sessions.revoked` | admin | 封禁、重置口令、手动吊销 | user.*、revoked_sessions |
+| 用户 | 用户删除 | `user.deleted` | admin | 播放端用户删除成功 | user.*、revoked_sessions |
+
+约束：
+
+- 新增 `user` 模块；一个 Hook 仍只能绑定同一模块的事件。
+- `transcode.cancelled` 是唯一可能跨进程执行的事件：排队任务由 admin 直接取消时，Hook 在 admin 进程执行；`ROOT` 是否可用取决于实际执行进程。事件说明里写清楚，不为此新增通道。
+- payload 仍是 `version: 1`，只增字段：`changes`、`metadata`、`subtitle`、`lyrics`、`product_settings`、`product_deleted`、`user`。字幕 / 歌词只放轨道摘要，不放正文。
+- `media.metadata.ready` 手动重跑会再次触发，不提供稳定去重键；`media.updated` / `user.updated` 的 `changes` 是字段名数组。
+- 不新增表；`user.sessions.revoked` 在封禁、重置口令、手动吊销三条路径都会派发，`revoked_sessions = 0` 时不发。
 
 ### 上传失败怎么判定
 

@@ -1136,18 +1136,31 @@ t = ⌊(now + ttl) / ttl⌋ · ttl + ttl           # V：过期时刻；不论�
 
 | 模块 | 界面名称 | 事件名 | 执行进程 | 触发点 |
 |---|---|---|---|---|
-| 转码 | 转码发起 | `transcode.started` | worker | 认领成功、状态进入 `PROBING` |
-| 转码 | 转码结束 | `transcode.completed` | worker | 任务落库 `DONE` |
-| 转码 | 转码失败 | `transcode.failed` | worker | 任务落库 `FAILED`（含超重试上限的收尾） |
 | 媒资 | 上传开始 | `media.upload.started` | admin | `upload/init` 成功、预签名已签发 |
 | 媒资 | 上传成功 | `media.upload.completed` | admin | `upload/complete` HEAD 命中 |
 | 媒资 | 上传失败 | `media.upload.failed` | admin | `upload/abort` 带非 `cancelled` 原因 |
+| 媒资 | 上传取消 | `media.upload.aborted` | admin | `upload/abort` 缺省原因 / `cancelled` |
+| 媒资 | 媒资更新 | `media.updated` | admin | `PATCH /media/{id}` 成功（重命名 / 描述 / 标签 / 分类 / 上传时间） |
+| 媒资 | 元数据就绪 | `media.metadata.ready` | admin | ffprobe 摘要写回媒资；手动重跑会再次触发 |
+| 媒资 | 字幕变更 | `media.subtitle.changed` | admin | 字幕轨道新建 / 更新 / 删除 / 文本覆盖 |
+| 媒资 | 歌词变更 | `media.lyrics.changed` | admin | 歌词轨道新建 / 更新 / 删除 / 文本覆盖 |
+| 媒资 | 产物展示变更 | `media.product_settings.updated` | admin | 产物展示范围 / 默认产物保存 |
+| 媒资 | 产物删除 | `media.products.deleted` | admin | 删除某模板的转码产物 |
+| 媒资 | 媒资删除 | `media.deleted` | admin | 媒资删除成功 |
+| 转码 | 转码发起 | `transcode.started` | worker | 认领成功、状态进入 `PROBING` |
+| 转码 | 转码结束 | `transcode.completed` | worker | 任务落库 `DONE` |
+| 转码 | 转码失败 | `transcode.failed` | worker | 任务落库 `FAILED`（含超重试上限的收尾） |
+| 转码 | 转码取消 | `transcode.cancelled` | worker / admin | 执行中取消由 worker 收尾后派发；排队任务由 admin 直接置 `CANCELLED` 时派发 |
+| 用户 | 用户创建 | `user.created` | admin | 播放端用户创建成功 |
+| 用户 | 用户更新 | `user.updated` | admin | 展示名 / 状态 / 并发上限 / 分发策略 / 口令变更成功 |
+| 用户 | 会话吊销 | `user.sessions.revoked` | admin | 封禁、重置口令、手动吊销导致会话被吊销 |
+| 用户 | 用户删除 | `user.deleted` | admin | 播放端用户删除成功 |
 
-`media.upload.aborted`、`media.deleted`、`transcode.cancelled` 保留在事件注册表与 API，不进首版菜单。没有匹配 Hook 的事件不落库；Hook 失败不影响业务状态。
+没有匹配 Hook 的事件不落库；Hook 失败不影响业务状态。`media.updated` / `user.updated` 的 `changes` 为逗号分隔字段名；`media.metadata.ready` 手动重跑会再次触发，不提供稳定去重键。
 
 ### 12.2 管理端页面
 
-- 一级菜单「事件管理」（`/hooks`），页内按「转码事件 / 媒资事件」分 Tab；列：名称 / 触发类型 / 脚本类型 / 执行身份 / 状态 / 最近一次交付 / 操作。
+- 一级菜单「事件管理」（`/hooks`），页内按「转码事件 / 媒资事件 / 用户事件」分 Tab；列：名称 / 触发类型 / 脚本类型 / 执行身份 / 状态 / 最近一次交付 / 操作。
 - 新建 / 编辑弹窗：名称、触发类型（多选，仅当前模块）、脚本类型（Bash 默认 / Node.js 的 Bun 运行时）、脚本（Monaco 编辑器，自托管 `/monaco/vs`，上限 64 KiB，保存不执行）、执行身份（`CURRENT` 默认 / `ROOT`，非 root 进程禁用）、超时（1–60 秒，默认 10）、排序、启用、可用变量表（按已选事件取并集，标注仅属于某个事件的变量）、「生成 AI 提示词」按钮。提示词按脚本类型给 Bash 或 Node.js 骨架，只含事件、变量和骨架，不绑定 webhook 或固定命令。
 - 测试：选择该 Hook 已订阅的一个事件，用 mock payload 在 admin 进程真实执行；展示退出码 / stdout / stderr / 耗时，并写一条 `is_test=true` 的交付记录。
 - 交付记录：按 Hook / 状态 / 是否测试过滤；详情含 payload、stdout、stderr；支持手动重试与清理 30 天前记录。
@@ -1155,7 +1168,7 @@ t = ⌊(now + ttl) / ttl⌋ · ttl + ttl           # V：过期时刻；不论�
 ### 12.3 脚本契约
 
 - 脚本写入临时目录：`BASH` 用 `bash --noprofile --norc hook.sh`，`BUN` 用 `bun run hook.ts`；`cwd` 为该临时目录；不拼 `sh -c`。两种运行时共用同一套环境变量、stdin JSON、超时与进程组清理。
-- 环境变量：`OPENVOD_EVENT`、`OPENVOD_EVENT_NAME`、`OPENVOD_EVENT_ID`、`OPENVOD_DEDUPE_KEY`、`OPENVOD_OCCURRED_AT`、`OPENVOD_MEDIA_ID`、`OPENVOD_MEDIA_TITLE`、`OPENVOD_MEDIA_TYPE`、`OPENVOD_FILENAME`、`OPENVOD_SOURCE_KEY`、`OPENVOD_SOURCE_SIZE`、`OPENVOD_JOB_ID`、`OPENVOD_JOB_STATUS`、`OPENVOD_TEMPLATE_ID`、`OPENVOD_TEMPLATE_NAME`、`OPENVOD_OUTPUT_PREFIX`、`OPENVOD_ERROR`、`OPENVOD_ATTEMPT`、`OPENVOD_PAYLOAD`。缺失字段为空串。
+- 环境变量：`OPENVOD_EVENT`、`OPENVOD_EVENT_NAME`、`OPENVOD_EVENT_ID`、`OPENVOD_DEDUPE_KEY`、`OPENVOD_OCCURRED_AT`、`OPENVOD_MEDIA_ID`、`OPENVOD_MEDIA_TITLE`、`OPENVOD_MEDIA_TYPE`、`OPENVOD_FILENAME`、`OPENVOD_SOURCE_KEY`、`OPENVOD_SOURCE_SIZE`、`OPENVOD_JOB_ID`、`OPENVOD_JOB_STATUS`、`OPENVOD_TEMPLATE_ID`、`OPENVOD_TEMPLATE_NAME`、`OPENVOD_OUTPUT_PREFIX`、`OPENVOD_ERROR`、`OPENVOD_ATTEMPT`、`OPENVOD_CHANGES`、`OPENVOD_DURATION_MS`、`OPENVOD_WIDTH`、`OPENVOD_HEIGHT`、`OPENVOD_PROBE_KEY`、`OPENVOD_TRACK_ID`、`OPENVOD_TRACK_LABEL`、`OPENVOD_TRACK_LANG`、`OPENVOD_TRACK_ACTION`、`OPENVOD_IS_DEFAULT`、`OPENVOD_CONTENT_VERSION`、`OPENVOD_VISIBLE_TEMPLATE_IDS`、`OPENVOD_DEFAULT_TEMPLATE_ID`、`OPENVOD_PRODUCT_OBJECTS`、`OPENVOD_PRODUCT_BYTES`、`OPENVOD_USER_ID`、`OPENVOD_USERNAME`、`OPENVOD_USER_DISPLAY_NAME`、`OPENVOD_USER_STATUS`、`OPENVOD_REVOKED_SESSIONS`、`OPENVOD_PAYLOAD`。缺失字段为空串。
 - stdin 为同一份 JSON，`version: 1`；示例（上传成功）：
 
 ```json

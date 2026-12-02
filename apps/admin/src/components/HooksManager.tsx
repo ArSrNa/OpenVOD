@@ -89,7 +89,14 @@ const STATUS_META: Record<string, { label: string; color: string }> = {
 const TAB_ITEMS = [
   { key: "transcode", label: "转码事件" },
   { key: "media", label: "媒资事件" },
+  { key: "user", label: "用户事件" },
 ];
+
+const MODULE_LABELS: Record<HookModule, string> = {
+  transcode: "转码事件",
+  media: "媒资事件",
+  user: "用户事件",
+};
 
 const VARIABLE_COLUMNS: ColumnsType<VariableRow> = [
   {
@@ -723,8 +730,8 @@ export function HooksManager() {
                   {
                     value: "ROOT",
                     label: "root",
-                    // 媒资事件在 admin 执行：admin 不是 root 时不可选；转码事件由 worker 运行时再校验
-                    disabled: modalModule === "media" && !canRunAsRoot,
+                    // 媒资 / 用户事件在 admin 执行：admin 不是 root 时不可选；转码事件由执行进程运行时再校验
+                    disabled: modalModule !== "transcode" && !canRunAsRoot,
                   },
                 ]}
               />
@@ -750,7 +757,7 @@ export function HooksManager() {
 
           <Form.Item
             name="events"
-            label={`触发类型（${modalModule === "transcode" ? "转码事件" : "媒资事件"}）`}
+            label={`触发类型（${MODULE_LABELS[modalModule]}）`}
             rules={[{ required: true, message: "至少选择一个触发类型" }]}
             extra="一个事件只能绑定同一模块的触发类型。"
           >
@@ -785,6 +792,11 @@ export function HooksManager() {
             <MonacoScriptEditor
               language={runtimeValue === "BUN" ? "javascript" : "shell"}
               height={380}
+              placeholder={
+                runtimeValue === "BUN"
+                  ? "console.log('Hello World') // 将会在stdout内看到Hello World"
+                  : undefined
+              }
             />
           </Form.Item>
 

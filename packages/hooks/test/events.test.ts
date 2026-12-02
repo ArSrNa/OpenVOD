@@ -4,9 +4,11 @@ import { describe, expect, it } from "bun:test";
 import { CreateHookRequest, UpdateHookRequest } from "@openvod/contracts";
 import { HOOK_LIMITS } from "@openvod/shared";
 import {
+  buildMediaEventPayload,
   buildMockPayload,
   buildTranscodePayload,
   buildUploadPayload,
+  buildUserPayload,
   HOOK_EVENT_META,
   hookEventsForModule,
   validateHookEvents,
@@ -20,6 +22,8 @@ describe("validateHookEvents", () => {
 
   it("跨模块拒绝", () => {
     expect(validateHookEvents(["transcode.completed", "media.upload.completed"])).toContain("同一模块");
+    expect(validateHookEvents(["user.created", "media.deleted"])).toContain("同一模块");
+    expect(validateHookEvents(["user.created", "user.deleted"])).toBeNull();
   });
 
   it("为空 / 重复 / 未知事件拒绝", () => {
@@ -28,10 +32,13 @@ describe("validateHookEvents", () => {
     expect(validateHookEvents(["nope"])).toContain("未知");
   });
 
-  it("首版菜单只放 6 个事件，按模块 3 + 3", () => {
-    expect(hookEventsForModule("transcode")).toHaveLength(3);
-    expect(hookEventsForModule("media")).toHaveLength(3);
-    expect(HOOK_EVENT_META["media.upload.aborted"].inFirstVersion).toBe(false);
+  it("菜单覆盖媒资 / 转码 / 用户三个模块", () => {
+    expect(hookEventsForModule("transcode")).toHaveLength(4);
+    expect(hookEventsForModule("media")).toHaveLength(11);
+    expect(hookEventsForModule("user")).toHaveLength(4);
+    expect(HOOK_EVENT_META["media.upload.aborted"].inFirstVersion).toBe(true);
+    expect(HOOK_EVENT_META["media.deleted"].inFirstVersion).toBe(true);
+    expect(HOOK_EVENT_META["transcode.cancelled"].inFirstVersion).toBe(true);
   });
 });
 
@@ -122,6 +129,61 @@ describe("payload 构造", () => {  it("上传成功带稳定去重键与 size",
     });
   });
 
+  it("媒资更新带变更字段，元数据只带摘要", () => {
+    const updated = buildMediaEventPayload({
+      event: "media.updated",
+      mediaId: "00001234",
+      title: "发布会",
+      mediaType: "VIDEO",
+      sourceKey: "original/00001234.mp4",
+      changes: ["title", "tags"],
+    });
+    expect(updated.changes).toEqual(["title", "tags"]);
+    expect(updated.upload?.source_key).toBe("original/00001234.mp4");
+
+    const metadata = buildMediaEventPayload({
+      event: "media.metadata.ready",
+      mediaId: "00001234",
+      title: "发布会",
+      mediaType: "VIDEO",
+      metadata: {
+        probe_key: "metadata/00001234/probe.json",
+        duration_ms: 123456,
+        width: 1920,
+        height: 1080,
+        video_codec: "h264",
+      },
+    });
+    expect(metadata.metadata?.duration_ms).toBe(123456);
+    expect(metadata.metadata?.width).toBe(1920);
+    expect(metadata.transcode).toBeUndefined();
+  });
+
+  it("用户事件不带口令，只带用户摘要", () => {
+    const payload = buildUserPayload({
+      event: "user.updated",
+      userId: "u1",
+      username: "alice",
+      displayName: "Alice",
+      status: "ACTIVE",
+      maxConcurrentSessions: 2,
+      concurrencyMode: "limit",
+      changes: ["status"],
+      revokedSessions: 3,
+    });
+    expect(payload.user).toEqual({
+      id: "u1",
+      username: "alice",
+      display_name: "Alice",
+      status: "ACTIVE",
+      max_concurrent_sessions: 2,
+      concurrency_mode: "limit",
+      revoked_sessions: 3,
+    });
+    expect(payload.changes).toEqual(["status"]);
+    expect(JSON.stringify(payload)).not.toContain("password");
+  });
+
   it("每个事件都有可用的 mock payload", () => {
     for (const event of Object.keys(HOOK_EVENT_META) as Array<keyof typeof HOOK_EVENT_META>) {
       const payload = buildMockPayload(event);
@@ -167,6 +229,9 @@ describe("执行环境", () => {  it("只包含 PATH / HOME / LANG / TZ 与 OPEN
     expect(env.OPENVOD_MEDIA_TYPE).toBe("AUDIO");
     expect(env.OPENVOD_SOURCE_SIZE).toBe("");
     expect(env.OPENVOD_JOB_ID).toBe("");
+    expect(env.OPENVOD_CHANGES).toBe("");
+    expect(env.OPENVOD_USER_ID).toBe("");
+    expect(env.OPENVOD_REVOKED_SESSIONS).toBe("");
     expect(env.OPENVOD_PAYLOAD).toBe(JSON.stringify(payload));
     expect(env.OPENVOD_TEST_SECRET).toBeUndefined();
     expect(env.DATABASE_URL).toBeUndefined();

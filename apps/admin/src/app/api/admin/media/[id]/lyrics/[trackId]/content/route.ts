@@ -1,7 +1,8 @@
 // /api/admin/media/{id}/lyrics/{trackId}/content：歌词原文读取 / 覆盖（ADR-0024）
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { apiJson, auditAction, getAdminSession, unauthorized } from "@/lib/api";
 import { lyricsErrorResponse, readLyricsContent, replaceLyricsContent } from "@/lib/lyrics";
+import { dispatchMediaHookEvent } from "@/lib/media-hook-events";
 
 export const dynamic = "force-dynamic";
 type Ctx = { params: Promise<{ id: string; trackId: string }> };
@@ -27,6 +28,18 @@ export async function PUT(req: NextRequest, ctx: Ctx): Promise<NextResponse> {
     const { id, trackId } = await ctx.params;
     const item = await replaceLyricsContent(id, trackId, new Uint8Array(await req.arrayBuffer()));
     await auditAction(req, session, "lyrics.replace", id, { track_id: trackId });
+    after(() =>
+      dispatchMediaHookEvent("media.lyrics.changed", id, {
+        lyrics: {
+          action: "content_replaced",
+          track_id: item.id,
+          label: item.label,
+          is_default: item.is_default,
+          bytes: item.bytes,
+          content_version: item.content_version,
+        },
+      }).catch((e) => console.error("[hooks] media.lyrics.changed 派发失败:", (e as Error).message)),
+    );
     return apiJson({ item });
   } catch (e) {
     return lyricsErrorResponse(e);

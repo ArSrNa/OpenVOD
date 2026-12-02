@@ -25,7 +25,7 @@
 | Task | 任务编排（可选） | 无 Task 时看 `Taskfile.yml` 里的原始命令 |
 | Docker | 镜像构建 / 生产形态（可选） | `.ide/Dockerfile` |
 
-云原生开发容器已内置上述工具（`.cnb.yml` → `docker.cnb.cool/arsrna/media/openvod/dev:latest`）。
+云原生开发容器已内置上述工具（`.cnb.yml` → `docker.cnb.cool/arsrna/media/openvod/dev:latest`）：基础镜像是 [arsrna/dev-image/go](https://cnb.cool/arsrna/dev-image/go)（Go 1.27 与 Go 工具链、Node 25、code-server），`.ide/Dockerfile` 在其上补 Bun、ffmpeg/ffprobe、quicktype、mysql/sqlite 客户端与 Docker CLI。重建走分支页手动按钮「构建开发环境镜像」。
 
 ## 3. 首次准备
 

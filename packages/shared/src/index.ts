@@ -484,3 +484,49 @@ export const SETTING_TTL_LIMITS = {
   [SETTING_KEYS.storageCdnAuthTtlSec]: { min: 60, max: 7 * 24 * 3600 },
   [SETTING_KEYS.adminSessionTtlSec]: { min: 600, max: 30 * 24 * 3600 },
 } as const;
+
+// ---- 生命周期 Hook（ADR-0027）----
+export const HOOK_MODULES = ["media", "transcode"] as const;
+export type HookModule = (typeof HOOK_MODULES)[number];
+
+export const HOOK_EVENT_NAMES = [
+  "media.upload.started",
+  "media.upload.completed",
+  "media.upload.failed",
+  "media.upload.aborted",
+  "media.deleted",
+  "transcode.started",
+  "transcode.completed",
+  "transcode.failed",
+  "transcode.cancelled",
+] as const;
+export type HookEventName = (typeof HOOK_EVENT_NAMES)[number];
+
+export const HOOK_EVENT_MODULE: Record<HookEventName, HookModule> = {
+  "media.upload.started": "media",
+  "media.upload.completed": "media",
+  "media.upload.failed": "media",
+  "media.upload.aborted": "media",
+  "media.deleted": "media",
+  "transcode.started": "transcode",
+  "transcode.completed": "transcode",
+  "transcode.failed": "transcode",
+  "transcode.cancelled": "transcode",
+};
+
+export const HOOK_RUN_AS = ["CURRENT", "ROOT"] as const;
+export type HookRunAs = (typeof HOOK_RUN_AS)[number];
+
+export const HOOK_DELIVERY_STATUSES = ["PENDING", "RUNNING", "SUCCESS", "FAILED", "TIMEOUT"] as const;
+export type HookDeliveryStatus = (typeof HOOK_DELIVERY_STATUSES)[number];
+
+export const HOOK_LIMITS = {
+  scriptBytes: 64 * 1024,
+  payloadBytes: 16 * 1024,
+  outputBytes: 8 * 1024,
+  timeoutMs: 10_000,
+  maxTimeoutMs: 60_000,
+  staleMs: 5 * 60 * 1000,
+  retentionDays: 30,
+  maxConcurrent: 4,
+} as const;

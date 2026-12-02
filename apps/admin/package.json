@@ -18,6 +18,7 @@
     "@openvod/contracts": "workspace:*",
     "@openvod/crypto": "workspace:*",
     "@openvod/db": "workspace:*",
+    "@openvod/hooks": "workspace:*",
     "openvod-jssdk": "workspace:*",
     "@openvod/shared": "workspace:*",
     "@openvod/storage": "workspace:*",

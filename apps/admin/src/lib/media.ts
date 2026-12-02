@@ -156,6 +156,7 @@ function isRecordNotFound(e: unknown): boolean {
 export interface UploadResult {
   id: string;
   title: string;
+  type: MediaType;
   ext: string;
   /** original 相对键 */
   key: string;
@@ -221,7 +222,7 @@ export async function uploadOriginal(input: {
       console.warn(`[media] custom.json 导出失败（${id}）：${(e as Error).message}`);
     }
     const stat = await storage.stat(key);
-    return { id, title: displayName, ext, key, size: stat?.size ?? 0 };
+    return { id, title: displayName, type: mediaType, ext, key, size: stat?.size ?? 0 };
   }
   throw new MediaError("internal", "媒资 ID 冲突重试次数过多，请重试", 500);
 }
@@ -236,6 +237,7 @@ export const UPLOAD_PRESIGN_TTL_SEC = 6 * 60 * 60;
 export interface BeginUploadResult {
   id: string;
   title: string;
+  type: MediaType;
   ext: string;
   /** original 相对键（不含全局 root 前缀） */
   key: string;
@@ -292,6 +294,7 @@ export async function beginUpload(input: {
       return {
         id,
         title: displayName,
+        type: mediaType,
         ext,
         key,
         uploadUrl,
@@ -311,7 +314,7 @@ export async function completeUpload(id: string): Promise<UploadResult> {
   const row = await db.media
     .findUnique({
       where: { id },
-      select: { id: true, title: true, sourceKey: true, customData: true },
+      select: { id: true, title: true, mediaType: true, sourceKey: true, customData: true },
     })
     .catch(() => null);
   if (!row?.sourceKey) {
@@ -335,22 +338,42 @@ export async function completeUpload(id: string): Promise<UploadResult> {
   return {
     id,
     title: row.title,
+    type: (row.mediaType === "AUDIO" ? "AUDIO" : "VIDEO") as MediaType,
     ext: ORIGINAL_RE.exec(row.sourceKey)?.[2]?.toLowerCase() ?? "",
     key: row.sourceKey,
     size: stat.size,
   };
 }
 
+export interface AbortedUploadSnapshot {
+  id: string;
+  title: string;
+  type: MediaType;
+  sourceKey: string;
+}
+
 /**
  * 丢弃直传占位：删残留对象 + DB 行（取消 / 失败 / 过期）。
  * 已产生转码产物则拒绝（409）——此时媒资已真正成立，删除走 DELETE /api/admin/media/{id}。
+ * 返回删除前的快照，供 upload 失败 / 取消事件使用（行删掉后查不到）。
  */
-export async function abortUpload(id: string): Promise<{ aborted: boolean }> {
+export async function abortUpload(
+  id: string,
+): Promise<{ aborted: boolean; media: AbortedUploadSnapshot | null }> {
   assertMediaId(id);
   const row = await db.media
-    .findUnique({ where: { id }, select: { sourceKey: true } })
+    .findUnique({
+      where: { id },
+      select: { id: true, title: true, mediaType: true, sourceKey: true },
+    })
     .catch(() => null);
-  if (!row) return { aborted: false };
+  if (!row) return { aborted: false, media: null };
+  const media: AbortedUploadSnapshot = {
+    id: row.id,
+    title: row.title,
+    type: row.mediaType === "AUDIO" ? "AUDIO" : "VIDEO",
+    sourceKey: row.sourceKey ?? "",
+  };
   const storage = await getStorage().catch(() => null);
   if (storage) {
     const proceeds = await storage
@@ -364,7 +387,7 @@ export async function abortUpload(id: string): Promise<{ aborted: boolean }> {
     await storage.delete(row.sourceKey).catch(() => {}); // 残留对象（含未完成分片）删除失败不阻断
   }
   await db.media.delete({ where: { id } }).catch(() => {});
-  return { aborted: true };
+  return { aborted: true, media };
 }
 
 // ---- 转码产物按模板归组（spec.md §1.3：proceed/{媒资id}/{模板id}/…） ----
@@ -974,12 +997,32 @@ async function findOriginalKey(id: string): Promise<string | null> {
  * 外键级联一旦失效（连接未开 FK 约束 / 换 ORM 漏配，ADR-0020 风险条目），
  * 密钥行会静默残留并继续出现在密钥列表里。其余子表（subtitles / jobs / sessions）仍走级联。
  */
-export async function deleteMedia(id: string): Promise<{ removed: boolean; key_removed: boolean }> {
+export interface DeletedMediaSnapshot {
+  id: string;
+  title: string;
+  type: MediaType;
+  sourceKey: string;
+}
+
+export async function deleteMedia(
+  id: string,
+): Promise<{ removed: boolean; key_removed: boolean; media: DeletedMediaSnapshot | null }> {
   assertMediaId(id);
   const storage = await getStorage();
   const row = await db.media
-    .findUnique({ where: { id }, select: { sourceKey: true } })
+    .findUnique({
+      where: { id },
+      select: { title: true, mediaType: true, sourceKey: true },
+    })
     .catch(() => null);
+  const media: DeletedMediaSnapshot | null = row
+    ? {
+        id,
+        title: row.title,
+        type: row.mediaType === "AUDIO" ? "AUDIO" : "VIDEO",
+        sourceKey: row.sourceKey ?? "",
+      }
+    : null;
 
   // 存储侧先删（DELETE 幂等，失败可整体重试；DB-only 残行不影响列表展示，spec.md §1.4）
   const originalKey = row?.sourceKey ?? (await findOriginalKey(id));
@@ -1006,7 +1049,7 @@ export async function deleteMedia(id: string): Promise<{ removed: boolean; key_r
   } catch (e) {
     throw new MediaError("internal", `数据库删除失败：${(e as Error).message}`, 500);
   }
-  return { removed, key_removed: keyRemoved };
+  return { removed, key_removed: keyRemoved, media };
 }
 
 // ---- 删除某套转码产物（proceed/{id}/{模板id}/ 子树；spec.md §1.3/§5.5） ----

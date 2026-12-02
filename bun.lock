@@ -21,6 +21,7 @@
         "@openvod/contracts": "workspace:*",
         "@openvod/crypto": "workspace:*",
         "@openvod/db": "workspace:*",
+        "@openvod/hooks": "workspace:*",
         "@openvod/shared": "workspace:*",
         "@openvod/storage": "workspace:*",
         "@openvod/transcode": "workspace:*",
@@ -76,6 +77,7 @@
         "@openvod/contracts": "workspace:*",
         "@openvod/crypto": "workspace:*",
         "@openvod/db": "workspace:*",
+        "@openvod/hooks": "workspace:*",
         "@openvod/shared": "workspace:*",
         "@openvod/storage": "workspace:*",
         "@openvod/transcode": "workspace:*",
@@ -103,6 +105,16 @@
       },
       "devDependencies": {
         "prisma": "7.10.1",
+      },
+    },
+    "packages/hooks": {
+      "name": "@openvod/hooks",
+      "dependencies": {
+        "@openvod/db": "workspace:*",
+        "@openvod/shared": "workspace:*",
+      },
+      "devDependencies": {
+        "@openvod/contracts": "workspace:*",
       },
     },
     "packages/player-sdk": {
@@ -451,6 +463,8 @@
     "@openvod/crypto": ["@openvod/crypto@workspace:packages/crypto"],
 
     "@openvod/db": ["@openvod/db@workspace:packages/db"],
+
+    "@openvod/hooks": ["@openvod/hooks@workspace:packages/hooks"],
 
     "@openvod/player": ["@openvod/player@workspace:apps/player"],
 

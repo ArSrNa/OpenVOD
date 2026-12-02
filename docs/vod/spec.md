@@ -94,7 +94,7 @@ root 下按资产类别分四个分区，互不嵌套：
 | `/api/admin/media/upload` | POST | 原视频上传（§1.3）：生成数字 ID（主键冲突即重取）→ 流式写 `original/{id}.{ext}` → `media` 行落库；存储失败回滚 DB 行；**上传完毕后异步自动生成元数据**（2026-09-30 增：与 `/{id}/metadata` 同源，ffprobe → `metadata/{id}/probe.json` + `media.probe` / `duration_ms`）——响应立即返回 `metadata.status="pending"`，探测在响应发送后由后台任务执行（Next `after()`）；**best-effort**：失败只告警（上传仍成功，可手动重跑），管理端以递增间隔轮询详情直至 `probe` 就绪。**2026-10-01 增**：上传入口为独立上传页 + 客户端上传队列（§9）——客户端并发上限 2、取消 = 中止请求（服务端按「存储写入失败」回滚占位行）；端点、协议与并发语义本身不变；**2026-11-17 起管理端不再调用本端点**（保留兼容），改用下列三个直传端点 |
 | `/api/admin/media/upload/init` | POST | 直传第一步（`?filename=…&title=…`）：生成数字媒资 ID + `media` 占位行 → 返回 `{id, title, ext, key, uploadUrl, expiresAt}`；`uploadUrl` 为 `original/{id}.{ext}` 的预签名 PUT（TTL 6h，恒走存储端点，不经 CDN）。占位行在 `complete` 前不出现在列表（列表以 `original/` 对象为准，§1.4） |
 | `/api/admin/media/upload/complete` | POST | 直传第三步（JSON `{id}`）：HEAD 确认对象已写入（缺失 → 409）→ 导出 `metadata/{id}/custom.json` → 响应发送后异步自动生成元数据（同上传端点，`metadata.status="pending"`）；审计 `media.upload` |
-| `/api/admin/media/upload/abort` | POST | 直传清理（JSON `{id}`）：取消 / 失败后删残留对象与占位行；已产生 `proceed/{id}/` 产物 → 409（此时走 `DELETE /api/admin/media/{id}`）；审计 `media.upload_abort` |
+| `/api/admin/media/upload/abort` | POST | 直传清理（JSON `{id, reason?}`）：取消 / 失败后删残留对象与占位行；`reason` 缺省 / `cancelled` → `media.upload.aborted`，其它原因 → `media.upload.failed`；已产生 `proceed/{id}/` 产物 → 409（此时走 `DELETE /api/admin/media/{id}`）；审计 `media.upload_abort` |
 | `/api/admin/media/{id}` | GET | 详情：存储资产计数 + DB 元数据合并 + `products[]`（每套模板产物的模板名 / 变体 / 对象数 / 体积，模板 ID 可追溯到 `proceed/{id}/{模板id}/`；**2026-11-15 增**每项 `isVisible` / `isDefault`）+ `productSettings`（媒资级展示白名单 / 默认产物，§6.3）+ `custom`（自定义元数据**恒三项**：分类含 `id/name/path` / 描述 / 标签，§8.3）+ `customData`（稀疏投影原文） |
 | `/api/admin/media/{id}` | PATCH | 媒资字段部分更新（`contracts UpdateMediaRequest`）：`title` = 重命名（仅改 `media.title`，绝不改动 original 文件名与媒资 ID）；`description` / `tags` / `category_id` = 自定义元数据设置（§8.2：服务端重算 `custom_data` 投影并导出 `metadata/{id}/custom.json`；**`category_id: null` = 归入默认分类「其他」**）；`uploaded_at` = 自定义上传时间（**2026-09-30 增**，ISO 8601，`null` = 恢复默认：管理端「上传时间」展示与分发端列表排序回退链使用，**不进入**元数据投影 / 分发端下发）；至少一个字段，否则 400。审计 `media.rename` / `media.metadata_update` / `media.uploaded_at_update` |
 | `/api/admin/categories` | GET | 分类扁平列表（§8.1）：`id` / `name` / `description` / `parent_id`（层级由它表达，客户端组树）/ `sort_order` / `is_system`（系统默认分类「其他」= true，前端禁用删除）/ `media_count`（直属，含未设置分类的历史媒资计入「其他」）/ `descendant_media_count`（含子孙；**保留字段，当前 UI 不展示**）/ 时间戳；**默认分类缺失时幂等补建** |
@@ -797,7 +797,7 @@ t = ⌊(now + ttl) / ttl⌋ · ttl + ttl           # V：过期时刻；不论�
 | `CANCELED` | 用户取消（中止 XHR） | 重试、移除 |
 
 - `DONE` 且 `metadata=timeout`（轮询序列耗尽）：展示黄色告警「元数据仍在生成或已失败，可在媒资页「更多 → 生成元数据」手动重跑」（语义同 §2.1 现有实现）；
-- **取消** = `xhr.abort()`（中止预签名 PUT）→ `CANCELED`，并向 `upload/abort` 发一次清理请求丢弃占位行与残留对象；`complete` 已响应的任务不再清理（此时媒资已成立，删除走媒资页）。故取消后提示「若该文件已上传完成，媒资仍会出现在列表」（列表页每次挂载重新拉取，无需额外机制）；
+- **取消** = `xhr.abort()`（中止预签名 PUT）→ `CANCELED`，并向 `upload/abort` 发一次清理请求（`reason=cancelled`）丢弃占位行与残留对象；失败路径带错误信息（触发 `media.upload.failed`）；`complete` 已响应的任务不再清理（此时媒资已成立，删除走媒资页）。故取消后提示「若该文件已上传完成，媒资仍会出现在列表」（列表页每次挂载重新拉取，无需额外机制）；
 - **重试**：仅 `FAILED / CANCELED` 可重试 → 重新入队（重新 init + 新 PUT、`pct` 归零、清 `error`），复用同一 `File` 对象（不重新读盘）；
 - **移除**：仅终态可移除；「清空已完成」批量移除 `DONE / FAILED / CANCELED`；
 - **不做跨刷新 / 跨标签页持久化**（v1）：状态仅存内存单例；刷新 / 关闭页面即中断（未完成的直传留下占位行，不出现在列表）；见 open-questions #20。
@@ -1129,3 +1129,73 @@ t = ⌊(now + ttl) / ttl⌋ · ttl + ttl           # V：过期时刻；不论�
 - **配置收敛**：`DELIVERY_BASE_URL` 成为唯一分发端地址（服务端）；`PLAYER_PUBLIC_DELIVERY_BASE_URL` / `NEXT_PUBLIC_DELIVERY_BASE_URL` 与 `/api/session` 的 `delivery_base` 字段退场（env 里残留无副作用）；
 - **验收**：`GET /api/delivery/v1/media`（带 Bearer）200 且 `no-store`；play 响应 `manifest_url` 以 `/api/delivery` 开头；主清单内子清单 URL、子清单内 `EXT-X-KEY` 的 `URI` 均为同源路径；`key` 经代理返回 16 字节；浏览器 Network 面板中不出现分发端主机名（分片除外）。
 
+
+## 12. 生命周期 Hook（事件 → 自定义 Shell 脚本，ADR-0027，2026-12-02）
+
+### 12.1 事件与执行位置
+
+| 模块 | 界面名称 | 事件名 | 执行进程 | 触发点 |
+|---|---|---|---|---|
+| 转码 | 转码发起 | `transcode.started` | worker | 认领成功、状态进入 `PROBING` |
+| 转码 | 转码结束 | `transcode.completed` | worker | 任务落库 `DONE` |
+| 转码 | 转码失败 | `transcode.failed` | worker | 任务落库 `FAILED`（含超重试上限的收尾） |
+| 媒资 | 上传开始 | `media.upload.started` | admin | `upload/init` 成功、预签名已签发 |
+| 媒资 | 上传成功 | `media.upload.completed` | admin | `upload/complete` HEAD 命中 |
+| 媒资 | 上传失败 | `media.upload.failed` | admin | `upload/abort` 带非 `cancelled` 原因 |
+
+`media.upload.aborted`、`media.deleted`、`transcode.cancelled` 保留在事件注册表与 API，不进首版菜单。没有匹配 Hook 的事件不落库；Hook 失败不影响业务状态。
+
+### 12.2 管理端页面
+
+- 一级菜单「事件管理」（`/hooks`），页内按「转码事件 / 媒资事件」分 Tab；列：名称 / 触发类型 / 执行身份 / 状态 / 最近一次交付 / 操作。
+- 新建 / 编辑弹窗：名称、触发类型（多选，仅当前模块）、脚本（等宽 textarea，上限 64 KiB，保存不执行）、执行身份（`CURRENT` 默认 / `ROOT`，非 root 进程禁用）、超时（1–60 秒，默认 10）、排序、启用、可用变量表（按已选事件取并集，标注仅属于某个事件的变量）、「生成 AI 提示词」按钮。
+- 测试：选择该 Hook 已订阅的一个事件，用 mock payload 在 admin 进程真实执行；展示退出码 / stdout / stderr / 耗时，并写一条 `is_test=true` 的交付记录。
+- 交付记录：按 Hook / 状态 / 是否测试过滤；详情含 payload、stdout、stderr；支持手动重试与清理 30 天前记录。
+
+### 12.3 脚本契约
+
+- 脚本写入临时目录，用 `bash --noprofile --norc <file>` 执行，`cwd` 为该临时目录；不拼 `sh -c`。
+- 环境变量：`OPENVOD_EVENT`、`OPENVOD_EVENT_ID`、`OPENVOD_DEDUPE_KEY`、`OPENVOD_OCCURRED_AT`、`OPENVOD_MEDIA_ID`、`OPENVOD_MEDIA_TITLE`、`OPENVOD_MEDIA_TYPE`、`OPENVOD_FILENAME`、`OPENVOD_SOURCE_KEY`、`OPENVOD_SOURCE_SIZE`、`OPENVOD_JOB_ID`、`OPENVOD_JOB_STATUS`、`OPENVOD_TEMPLATE_ID`、`OPENVOD_TEMPLATE_NAME`、`OPENVOD_OUTPUT_PREFIX`、`OPENVOD_ERROR`、`OPENVOD_ATTEMPT`、`OPENVOD_PAYLOAD`。缺失字段为空串。
+- stdin 为同一份 JSON，`version: 1`；示例（上传成功）：
+
+```json
+{
+  "version": 1,
+  "event": "media.upload.completed",
+  "event_id": "evt_...",
+  "dedupe_key": "media.upload.completed:00001234",
+  "occurred_at": "2026-12-02T10:00:00.000Z",
+  "media": { "id": "00001234", "title": "发布会", "type": "VIDEO" },
+  "upload": { "filename": "发布会", "source_key": "original/00001234.mp4", "size": 12345678 }
+}
+```
+
+- `filename` = `media.title`（不保留原始文件名）；`source_key` = 对象键；不提供预签名下载 URL。
+- 退出码 0 = 成功；超时杀整个进程组；stdout / stderr 各截断 8 KiB；payload 上限 16 KiB；进程内并发上限 4；同一事件多个 Hook 按 `sort_order` 串行，单个失败继续。
+- 稳定去重键只给 `media.upload.completed:{media_id}` 与 `transcode.completed:{job_id}`；其它事件用 `OPENVOD_EVENT_ID`。
+
+### 12.4 交付与追踪
+
+- 每次「事件 × Hook × 尝试」一条 `hook_deliveries`：`PENDING` / `RUNNING` / `SUCCESS` / `FAILED` / `TIMEOUT`，保存 payload、执行身份、退出码、输出尾部、耗时。
+- admin 用 Next `after()` 在响应后执行；worker 的 `transcode.started` 与转码并行，终态事件先 await 该任务的 `started` 再派发。
+- 超过 5 分钟仍 `PENDING` / `RUNNING` 的记录在读取时标记 `error=stale`，UI 显示「已失联」；可手动重试（复制原 payload、用 Hook 当前脚本），不自动重试。
+- 记录保留 30 天；Hook 删除后 `hook_id` 置空、`hook_name` 快照保留。
+
+### 12.5 安全边界
+
+- 子进程环境只传 `PATH`、`HOME`（临时目录）、`LANG`、`TZ` 与 `OPENVOD_*`，不继承 `process.env`。
+- 脚本明文存 DB，能读库即可读脚本内的 webhook token；v1 不做 MK 封装。
+- 不提供沙箱、不限制网络出口；`ROOT` 等同把容器 root 交给脚本作者，只给可信脚本。
+- 写操作进 `audit_logs`，审计详情不记录脚本正文。
+
+### 12.6 镜像与运行时
+
+- admin / worker 镜像安装 `curl` + `jq`；脚本只保证 `bash` + coreutils + `curl` + `jq`，其它命令需自定义镜像。
+- admin 必须是常驻容器（依赖 `after()`）；无 shell 的 serverless 运行时（如 EdgeOne Pages）不支持。
+- worker 的 `resident` / `http` / `invoked` 都支持；`invoked` 在本次 `runOnce` 内 await 完 Hook。
+
+### 12.7 验收与测试
+
+- `bun test packages/hooks/test/events.test.ts` 覆盖事件模块校验、payload / 去重键、环境清洗、输出截断。
+- 手工验收：创建订阅「上传成功」的 Hook，脚本写 `echo "$OPENVOD_MEDIA_ID"`，上传一个文件 → 交付记录 `SUCCESS`、stdout 含媒资 ID；把脚本改成 `exit 1` → `FAILED`、退出码 1；改成 `sleep 30` → `TIMEOUT`；测试按钮写 `is_test=true` 记录。
+- 转码事件：发起一次转码 → 依次出现 `transcode.started`、`transcode.completed`；失败模板 → `transcode.failed`；取消任务 → `transcode.cancelled`（注册表事件）。

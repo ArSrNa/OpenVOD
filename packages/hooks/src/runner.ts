@@ -7,7 +7,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getDb } from "@openvod/db";
-import { HOOK_LIMITS, type HookEventName, type HookRunAs } from "@openvod/shared";
+import { HOOK_LIMITS, type HookEventName, type HookRunAs, type HookRuntime } from "@openvod/shared";
 import {
   buildMockPayload,
   HOOK_EVENT_META,
@@ -23,6 +23,7 @@ interface HookRow {
   name: string;
   script: string;
   runAs: HookRunAs;
+  runtime: HookRuntime;
   timeoutMs: number;
   sortOrder: number;
   enabled: boolean;
@@ -40,6 +41,7 @@ export interface HookDeliveryRow {
   status: HookDeliveryStatus;
   payload: unknown;
   runAs: HookRunAs;
+  runtime: HookRuntime;
   isTest: boolean;
   exitCode: number | null;
   stdout: string | null;
@@ -181,8 +183,21 @@ interface ExecOutcome {
   timedOut: boolean;
 }
 
+export interface HookRuntimeSpec {
+  fileName: string;
+  command: string;
+  args: string[];
+}
+
+/** 脚本文件与解释器（导出供单测）：Bash 与 Bun 共用同一套环境 / stdin / 超时语义 */
+export function hookRuntimeSpec(runtime: HookRuntime): HookRuntimeSpec {
+  return runtime === "BUN"
+    ? { fileName: "hook.ts", command: "bun", args: ["run"] }
+    : { fileName: "hook.sh", command: "bash", args: ["--noprofile", "--norc"] };
+}
+
 async function runScript(
-  hook: Pick<HookRow, "script" | "runAs" | "timeoutMs" | "name">,
+  hook: Pick<HookRow, "script" | "runAs" | "runtime" | "timeoutMs" | "name">,
   payload: HookEventPayload,
 ): Promise<ExecOutcome> {
   const timeoutMs = Math.min(
@@ -200,7 +215,8 @@ async function runScript(
   }
 
   const dir = await mkdtemp(join(tmpdir(), "openvod-hook-"));
-  const scriptPath = join(dir, "hook.sh");
+  const spec = hookRuntimeSpec(hook.runtime);
+  const scriptPath = join(dir, spec.fileName);
   const stdoutChunks: Buffer[] = [];
   const stderrChunks: Buffer[] = [];
   let stdoutBytes = 0;
@@ -221,7 +237,7 @@ async function runScript(
   try {
     await writeFile(scriptPath, hook.script, { mode: 0o700 });
     const env = buildHookEnv(payload, dir);
-    const proc = spawn("bash", ["--noprofile", "--norc", scriptPath], {
+    const proc = spawn(spec.command, [...spec.args, scriptPath], {
       cwd: dir,
       env: env as unknown as NodeJS.ProcessEnv,
       detached: true,
@@ -262,7 +278,7 @@ async function runScript(
       stdout: Buffer.concat(stdoutChunks).toString("utf8"),
       stderr: Buffer.concat(stderrChunks).toString("utf8"),
       error: spawnError
-        ? `无法启动 bash：${spawnError}`
+        ? `无法启动 ${spec.command}：${spawnError}`
         : timedOut
           ? `执行超时（${timeoutMs}ms）`
           : code === 0
@@ -383,6 +399,7 @@ async function createDelivery(input: {
       status: "PENDING",
       payload: input.payload,
       runAs: input.hook.runAs,
+      runtime: input.hook.runtime,
       isTest: input.isTest,
       attempt: input.attempt,
     },

@@ -10,6 +10,7 @@ import {
   HOOK_EVENT_NAMES,
   HOOK_LIMITS,
   HOOK_RUN_AS,
+  HOOK_RUNTIMES,
   LYRICS_LABEL_MAX,
   MEDIA_CATEGORY_DESCRIPTION_MAX,
   MEDIA_CATEGORY_NAME_MAX,
@@ -1144,6 +1145,7 @@ export type DashboardStats = z.infer<typeof DashboardStatsResponse>;
 // ---- 生命周期 Hook（ADR-0027；仅管理端使用，不生成 Go struct） ----
 
 export const HookRunAsSchema = z.enum(HOOK_RUN_AS);
+export const HookRuntimeSchema = z.enum(HOOK_RUNTIMES);
 export const HookEventNameSchema = z.enum(HOOK_EVENT_NAMES);
 export const HookDeliveryStatusSchema = z.enum(HOOK_DELIVERY_STATUSES);
 
@@ -1168,6 +1170,7 @@ const HookInputBase = z.object({
       message: `脚本不能超过 ${Math.floor(HOOK_LIMITS.scriptBytes / 1024)} KiB`,
     }),
   run_as: HookRunAsSchema,
+  runtime: HookRuntimeSchema,
   timeout_ms: z
     .number()
     .int()
@@ -1179,6 +1182,7 @@ const HookInputBase = z.object({
 
 export const CreateHookRequest = HookInputBase.extend({
   run_as: HookRunAsSchema.default("CURRENT"),
+  runtime: HookRuntimeSchema.default("BASH"),
   timeout_ms: HookInputBase.shape.timeout_ms.default(HOOK_LIMITS.timeoutMs),
   sort_order: HookInputBase.shape.sort_order.default(0),
   enabled: z.boolean().default(true),
@@ -1204,6 +1208,7 @@ export const HookDTO = z.object({
   name: z.string(),
   script: z.string(),
   run_as: HookRunAsSchema,
+  runtime: HookRuntimeSchema,
   timeout_ms: z.number().int(),
   sort_order: z.number().int(),
   enabled: z.boolean(),
@@ -1222,6 +1227,7 @@ export const HookDeliverySummaryDTO = z.object({
   dedupe_key: z.string().nullable(),
   status: HookDeliveryStatusSchema,
   run_as: HookRunAsSchema,
+  runtime: HookRuntimeSchema,
   is_test: z.boolean(),
   exit_code: z.number().int().nullable(),
   error: z.string().nullable(),

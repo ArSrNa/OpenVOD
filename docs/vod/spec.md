@@ -1147,14 +1147,14 @@ t = ⌊(now + ttl) / ttl⌋ · ttl + ttl           # V：过期时刻；不论�
 
 ### 12.2 管理端页面
 
-- 一级菜单「事件管理」（`/hooks`），页内按「转码事件 / 媒资事件」分 Tab；列：名称 / 触发类型 / 执行身份 / 状态 / 最近一次交付 / 操作。
-- 新建 / 编辑弹窗：名称、触发类型（多选，仅当前模块）、脚本（等宽 textarea，上限 64 KiB，保存不执行）、执行身份（`CURRENT` 默认 / `ROOT`，非 root 进程禁用）、超时（1–60 秒，默认 10）、排序、启用、可用变量表（按已选事件取并集，标注仅属于某个事件的变量）、「生成 AI 提示词」按钮。提示词只给事件、变量和 bash 骨架，不绑定 webhook 或固定命令。
+- 一级菜单「事件管理」（`/hooks`），页内按「转码事件 / 媒资事件」分 Tab；列：名称 / 触发类型 / 脚本类型 / 执行身份 / 状态 / 最近一次交付 / 操作。
+- 新建 / 编辑弹窗：名称、触发类型（多选，仅当前模块）、脚本类型（Bash 默认 / Node.js 的 Bun 运行时）、脚本（Monaco 编辑器，自托管 `/monaco/vs`，上限 64 KiB，保存不执行）、执行身份（`CURRENT` 默认 / `ROOT`，非 root 进程禁用）、超时（1–60 秒，默认 10）、排序、启用、可用变量表（按已选事件取并集，标注仅属于某个事件的变量）、「生成 AI 提示词」按钮。提示词按脚本类型给 Bash 或 Node.js 骨架，只含事件、变量和骨架，不绑定 webhook 或固定命令。
 - 测试：选择该 Hook 已订阅的一个事件，用 mock payload 在 admin 进程真实执行；展示退出码 / stdout / stderr / 耗时，并写一条 `is_test=true` 的交付记录。
 - 交付记录：按 Hook / 状态 / 是否测试过滤；详情含 payload、stdout、stderr；支持手动重试与清理 30 天前记录。
 
 ### 12.3 脚本契约
 
-- 脚本写入临时目录，用 `bash --noprofile --norc <file>` 执行，`cwd` 为该临时目录；不拼 `sh -c`。
+- 脚本写入临时目录：`BASH` 用 `bash --noprofile --norc hook.sh`，`BUN` 用 `bun run hook.ts`；`cwd` 为该临时目录；不拼 `sh -c`。两种运行时共用同一套环境变量、stdin JSON、超时与进程组清理。
 - 环境变量：`OPENVOD_EVENT`、`OPENVOD_EVENT_NAME`、`OPENVOD_EVENT_ID`、`OPENVOD_DEDUPE_KEY`、`OPENVOD_OCCURRED_AT`、`OPENVOD_MEDIA_ID`、`OPENVOD_MEDIA_TITLE`、`OPENVOD_MEDIA_TYPE`、`OPENVOD_FILENAME`、`OPENVOD_SOURCE_KEY`、`OPENVOD_SOURCE_SIZE`、`OPENVOD_JOB_ID`、`OPENVOD_JOB_STATUS`、`OPENVOD_TEMPLATE_ID`、`OPENVOD_TEMPLATE_NAME`、`OPENVOD_OUTPUT_PREFIX`、`OPENVOD_ERROR`、`OPENVOD_ATTEMPT`、`OPENVOD_PAYLOAD`。缺失字段为空串。
 - stdin 为同一份 JSON，`version: 1`；示例（上传成功）：
 
@@ -1176,7 +1176,7 @@ t = ⌊(now + ttl) / ttl⌋ · ttl + ttl           # V：过期时刻；不论�
 
 ### 12.4 交付与追踪
 
-- 每次「事件 × Hook × 尝试」一条 `hook_deliveries`：`PENDING` / `RUNNING` / `SUCCESS` / `FAILED` / `TIMEOUT`，保存 payload、执行身份、退出码、输出尾部、耗时。
+- 每次「事件 × Hook × 尝试」一条 `hook_deliveries`：`PENDING` / `RUNNING` / `SUCCESS` / `FAILED` / `TIMEOUT`，保存 payload、执行身份、脚本运行时、退出码、输出尾部、耗时。
 - admin 用 Next `after()` 在响应后执行；worker 的 `transcode.started` 与转码并行，终态事件先 await 该任务的 `started` 再派发。
 - 超过 5 分钟仍 `PENDING` / `RUNNING` 的记录在读取时标记 `error=stale`，UI 显示「已失联」；可手动重试（复制原 payload、用 Hook 当前脚本），不自动重试。
 - 记录保留 30 天；Hook 删除后 `hook_id` 置空、`hook_name` 快照保留。
@@ -1184,18 +1184,18 @@ t = ⌊(now + ttl) / ttl⌋ · ttl + ttl           # V：过期时刻；不论�
 ### 12.5 安全边界
 
 - 子进程环境只传 `PATH`、`HOME`（临时目录）、`LANG`、`TZ` 与 `OPENVOD_*`，不继承 `process.env`。
-- 脚本明文存 DB，能读库即可读脚本内的 webhook token；v1 不做 MK 封装。
+- 脚本明文存 DB，能读库即可读脚本内的密钥 / token；v1 不做 MK 封装。
 - 不提供沙箱、不限制网络出口；`ROOT` 等同把容器 root 交给脚本作者，只给可信脚本。
 - 写操作进 `audit_logs`，审计详情不记录脚本正文。
 
 ### 12.6 镜像与运行时
 
-- admin / worker 镜像安装 `curl` + `jq`；脚本只保证 `bash` + coreutils + `curl` + `jq`，其它命令需自定义镜像。
+- admin / worker 镜像安装 `curl` + `jq`；admin 另带 Bun 运行时（Node.js 脚本用），worker 自带 Bun。Bash 脚本保证 `bash` + coreutils + `curl` + `jq`，Node.js 脚本保证 Bun；其它命令需自定义镜像。
 - admin 必须是常驻容器（依赖 `after()`）；无 shell 的 serverless 运行时（如 EdgeOne Pages）不支持。
 - worker 的 `resident` / `http` / `invoked` 都支持；`invoked` 在本次 `runOnce` 内 await 完 Hook。
 
 ### 12.7 验收与测试
 
-- `bun test packages/hooks/test/events.test.ts` 覆盖事件模块校验、payload / 去重键、环境清洗、输出截断。
-- 手工验收：创建订阅「上传成功」的 Hook，脚本写 `echo "$OPENVOD_MEDIA_ID"`，上传一个文件 → 交付记录 `SUCCESS`、stdout 含媒资 ID；把脚本改成 `exit 1` → `FAILED`、退出码 1；改成 `sleep 30` → `TIMEOUT`；测试按钮写 `is_test=true` 记录。
+- `bun test packages/hooks/test/events.test.ts` 覆盖事件模块校验、payload / 去重键、Bash / Bun 运行时、环境清洗、输出截断；`apps/admin/test/hook-prompt.test.ts` 覆盖两种运行时的提示词骨架。
+- 手工验收：创建订阅「上传成功」的 Hook，Bash 脚本写 `echo "$OPENVOD_MEDIA_ID"`，上传一个文件 → 交付记录 `SUCCESS`、stdout 含媒资 ID；把脚本改成 `exit 1` → `FAILED`、退出码 1；改成 `sleep 30` → `TIMEOUT`；切到 Node.js（Bun）脚本读 `process.env.OPENVOD_MEDIA_ID` / `Bun.stdin.text()` → 同样可执行；测试按钮写 `is_test=true` 记录。
 - 转码事件：发起一次转码 → 依次出现 `transcode.started`、`transcode.completed`；失败模板 → `transcode.failed`；取消任务 → `transcode.cancelled`（注册表事件）。

@@ -8,6 +8,8 @@
 
 可实现。管理端新增一级菜单「事件管理」，按「转码事件 / 媒资事件」分组；新建事件支持多选触发类型、脚本、执行身份和可用变量展示；列表支持启用 / 禁用和 mock 数据测试。
 
+2026-12-02 追加：脚本运行时可选 **Bash（默认）** 或 **Bun（Node.js / TypeScript）**；admin 镜像内置 Bun 二进制，worker 镜像自带 Bun。
+
 Q1–Q7 已按用户拍板关闭：
 
 - **Q1 不新增媒资字段**：不加 `media.original_filename`；`filename` 用 `media.title`，对象路径用 `source_key`。
@@ -124,7 +126,7 @@ Q1 不新增列，映射固定为：
 
 ### 2. 脚本契约
 
-- 脚本原文存 DB（上限 64 KiB），执行时写入临时文件，用 `bash --noprofile --norc <file>` 运行，`cwd` 指向该临时目录；不用 `sh -c "<拼接字符串>"`，避免变量注入。
+- 脚本原文存 DB（上限 64 KiB），执行时写入临时文件：Bash 用 `bash --noprofile --norc <file>`，Bun（Node.js / TypeScript）用 `bun run <file>`；`cwd` 指向该临时目录；不用 `sh -c "<拼接字符串>"`，避免变量注入。
 - 变量走两条通道，内容一致：
   - 环境变量：`OPENVOD_EVENT`、`OPENVOD_EVENT_NAME`、`OPENVOD_EVENT_ID`、`OPENVOD_DEDUPE_KEY`、`OPENVOD_OCCURRED_AT`、`OPENVOD_MEDIA_ID`、`OPENVOD_MEDIA_TITLE`、`OPENVOD_MEDIA_TYPE`、`OPENVOD_FILENAME`、`OPENVOD_SOURCE_KEY`、`OPENVOD_SOURCE_SIZE`、`OPENVOD_JOB_ID`、`OPENVOD_JOB_STATUS`、`OPENVOD_TEMPLATE_ID`、`OPENVOD_TEMPLATE_NAME`、`OPENVOD_OUTPUT_PREFIX`、`OPENVOD_ERROR`、`OPENVOD_ATTEMPT`、`OPENVOD_PAYLOAD`。
   - stdin：同一份 JSON。
@@ -156,7 +158,7 @@ Q1 不新增列，映射固定为：
 - 一个 Hook 只能绑定同一模块的事件：媒资事件在 admin 执行，转码事件在 worker 执行；这样 `run_as` 只有一个解释。
 - `ROOT` 是否可用取决于执行进程的 uid：admin 只能校验自己；worker 在运行时再校验。不可用时交付记录置 `FAILED`，`error` 写明「执行进程不是 root，无法按 root 运行」。
 - UI 对 `ROOT` 显示风险提示：脚本可读写容器内所有文件和环境变量；只给可信脚本用。
-- 交付记录保存本次实际使用的 `run_as` 快照，Hook 后续修改不改变历史。
+- 交付记录保存本次实际使用的 `run_as` / `runtime` 快照，Hook 后续修改不改变历史。
 
 ### 4. 交付与追踪（Q3 已关闭）
 
@@ -200,7 +202,7 @@ curl --fail --silent --show-error \
 
 ### 7. 镜像与运行时
 
-- admin、worker 运行镜像都加 `curl` 与 `jq`；文档声明保证 `bash` + coreutils + `curl` + `jq`，其他命令需自定义镜像。
+- admin、worker 运行镜像都加 `curl` 与 `jq`；admin 另从官方 Bun 镜像复制二进制，worker 自带 Bun。脚本保证 `bash` + coreutils + `curl` + `jq`，Node.js 脚本保证 Bun 运行时；其他命令需自定义镜像。
 - Hook 需要 shell 和 `child_process`：admin 的 Node 容器满足；EdgeOne Pages 等无 shell 的 admin 运行时明确不支持，设置页应提示。
 - worker 的 `resident` / `http` / `invoked` 都支持，但 `invoked` 必须在本次 `runOnce` 内 await 完 Hook，不能在响应后留后台任务。
 - Hook 依赖 admin 进程在响应后继续执行：admin 必须是常驻容器。若部署到「响应即冻结」的 serverless 平台，`after()` 不可靠，需改为同步 await。
@@ -214,6 +216,11 @@ enum HookRunAs {
   ROOT
 }
 
+enum HookRuntime {
+  BASH
+  BUN
+}
+
 enum HookDeliveryStatus {
   PENDING
   RUNNING
@@ -225,8 +232,9 @@ enum HookDeliveryStatus {
 model Hook {
   id         String      @id @default(cuid())
   name       String
-  /// shell 脚本原文；迁移时按 log_tail 先例落 MEDIUMTEXT
+  /// 脚本原文；迁移时按 log_tail 先例落 MEDIUMTEXT
   script     String
+  runtime    HookRuntime @default(BASH)
   runAs      HookRunAs   @default(CURRENT) @map("run_as")
   timeoutMs  Int         @default(10000) @map("timeout_ms")
   sortOrder  Int         @default(0) @map("sort_order")
@@ -265,6 +273,7 @@ model HookDelivery {
   status     HookDeliveryStatus @default(PENDING)
   payload    Json
   runAs      HookRunAs          @map("run_as")
+  runtime    HookRuntime        @default(BASH)
   isTest     Boolean            @default(false) @map("is_test")
   exitCode   Int?               @map("exit_code")
   stdout     String?
@@ -302,7 +311,7 @@ model HookDelivery {
 
 - 新增 `packages/hooks`、三张表、admin「事件管理」页面（模块分组 / 新建 / 列表 / 测试 / 交付记录 / 提示词）、admin 3 处事件埋点（上传开始 / 成功 / 失败）、worker 3 处事件埋点（转码发起 / 结束 / 失败，含 `claim` 收尾路径）。admin `next.config.ts` 的 `transpilePackages` 要加 `@openvod/hooks`。
 - `upload/abort` 的请求体增加可选 `reason`，前端 `presigned-upload.ts` 在失败 / 取消时分别上报；旧客户端不带 reason 仍按「取消」处理。
-- admin / worker 镜像体积增加（curl + jq）；Hook 执行占用进程资源，最坏延迟受超时上限约束。
+- admin / worker 镜像体积增加（curl + jq；admin 另加 Bun 二进制，约 100 MB）；Hook 执行占用进程资源，最坏延迟受超时上限约束。
 - admin 用 `after()` 执行时，进程崩溃可能留下 `PENDING` 记录；UI 必须显示「失联」并可重试。
 - 转码终态 Hook 在 `DONE` / `FAILED` 落库后执行；Hook 慢不改变任务状态，但会延后 worker 处理下一个任务。
 - 脚本明文存 DB，webhook token 可能跟着进备份；Q5 已决定 v1 接受这个边界，部署方需知悉「DB 读权限 = token 读权限」。

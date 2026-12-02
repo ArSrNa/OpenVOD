@@ -14,6 +14,17 @@ describe("buildHookPrompt", () => {
     expect(text).not.toContain("curl --fail");
   });
 
+  it("Bun 运行时输出 Node.js 骨架", () => {
+    const text = buildHookPrompt({
+      events: ["media.upload.completed"],
+      runtime: "BUN",
+    });
+    expect(text).toContain("Node.js（Bun 运行时）");
+    expect(text).toContain("Bun.stdin.text()");
+    expect(text).toContain("process.env.OPENVOD_MEDIA_ID");
+    expect(text).not.toContain("#!/usr/bin/env bash");
+  });
+
   it("多事件取变量并集", () => {
     const text = buildHookPrompt({
       events: ["transcode.started", "transcode.completed"],

@@ -517,6 +517,10 @@ export const HOOK_EVENT_MODULE: Record<HookEventName, HookModule> = {
 export const HOOK_RUN_AS = ["CURRENT", "ROOT"] as const;
 export type HookRunAs = (typeof HOOK_RUN_AS)[number];
 
+/** Hook 脚本运行时（ADR-0027）：Bash 默认；BUN 为 Node.js / TypeScript 脚本（Bun 运行时） */
+export const HOOK_RUNTIMES = ["BASH", "BUN"] as const;
+export type HookRuntime = (typeof HOOK_RUNTIMES)[number];
+
 export const HOOK_DELIVERY_STATUSES = ["PENDING", "RUNNING", "SUCCESS", "FAILED", "TIMEOUT"] as const;
 export type HookDeliveryStatus = (typeof HOOK_DELIVERY_STATUSES)[number];
 

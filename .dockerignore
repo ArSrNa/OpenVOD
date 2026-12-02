@@ -6,6 +6,8 @@
 **/.next
 **/dist
 **/*.tsbuildinfo
+# Monaco 静态文件在镜像内由 scripts/copy-monaco.ts 生成
+apps/admin/public/monaco
 
 # Prisma 生成物：镜像内跑 generate（两份客户端缺一不可）
 packages/db/generated

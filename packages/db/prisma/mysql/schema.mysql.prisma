@@ -499,6 +499,12 @@ enum HookRunAs {
   ROOT
 }
 
+/// 生命周期 Hook 的脚本运行时（ADR-0027）：Bash 默认，BUN 为 Node.js / TypeScript
+enum HookRuntime {
+  BASH
+  BUN
+}
+
 /// 生命周期 Hook 的交付状态（ADR-0027）
 enum HookDeliveryStatus {
   PENDING
@@ -508,12 +514,13 @@ enum HookDeliveryStatus {
   TIMEOUT
 }
 
-/// 自定义 Shell 脚本配置（ADR-0027）
+/// 自定义脚本配置（ADR-0027）
 model Hook {
   id         String      @id @default(cuid())
   name       String
   /// 脚本原文，上限 64 KiB；MySQL 列 MEDIUMTEXT
   script     String
+  runtime    HookRuntime @default(BASH)
   runAs      HookRunAs   @default(CURRENT) @map("run_as")
   timeoutMs  Int         @default(10000) @map("timeout_ms")
   sortOrder  Int         @default(0) @map("sort_order")
@@ -554,6 +561,8 @@ model HookDelivery {
   status     HookDeliveryStatus @default(PENDING)
   payload    Json
   runAs      HookRunAs          @map("run_as")
+  /// 本次实际使用的脚本运行时快照
+  runtime    HookRuntime        @default(BASH)
   isTest     Boolean            @default(false) @map("is_test")
   exitCode   Int?               @map("exit_code")
   /// MySQL 列 MEDIUMTEXT

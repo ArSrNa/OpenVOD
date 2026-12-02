@@ -1,5 +1,5 @@
-// 静态 AI 提示词（ADR-0027 §6）：只给事件、变量和 bash 骨架，
-// 不绑定 webhook 之类的具体消费方式；不含真实地址或密钥。
+// 静态 AI 提示词（ADR-0027 §6）：只给事件、变量和脚本骨架，
+// 按运行时输出 Bash 或 Node.js（Bun）；不绑定 webhook，不含真实地址或密钥。
 import {
   HOOK_EVENT_META,
   HOOK_VARIABLE_DEFS,
@@ -7,9 +7,11 @@ import {
   type HookEventName,
   type HookVariableKey,
 } from "@openvod/hooks/events";
+import type { HookRuntime } from "@openvod/shared";
 
 export interface HookPromptInput {
   events: readonly string[];
+  runtime?: HookRuntime;
   notes?: string;
 }
 
@@ -37,27 +39,55 @@ export function buildHookPrompt(input: HookPromptInput): string {
     })
     .join("\n");
 
-  return `请用 bash 写一个 OpenVOD 事件 Hook 脚本。
+  const runtime: HookRuntime = input.runtime === "BUN" ? "BUN" : "BASH";
+  const intro =
+    runtime === "BUN"
+      ? "请用 Node.js（Bun 运行时）写一个 OpenVOD 事件 Hook 脚本。"
+      : "请用 bash 写一个 OpenVOD 事件 Hook 脚本。";
+  const variableNote =
+    runtime === "BUN"
+      ? "字段缺失时为空字符串，可以直接读取 `process.env.OPENVOD_*`；stdin 也是同一份 JSON。"
+      : "字段缺失时为空字符串，可以直接配合 `set -u` 使用；stdin 也是同一份 JSON。";
+  const skeleton =
+    runtime === "BUN"
+      ? `\`\`\`js
+const payload = JSON.parse((await Bun.stdin.text()) || "{}");
 
-## 事件
-${eventLines}
+// 变量在 process.env 里；字段缺失时为空字符串
+const mediaId = process.env.OPENVOD_MEDIA_ID;
 
-## 可用变量
-字段缺失时为空字符串，可以直接配合 \`set -u\` 使用；stdin 也是同一份 JSON。
-
-${variableLines}
-
-## 脚本骨架
-\`\`\`bash
+// 在这里执行你的任务，例如调用 Python：
+// Bun.spawnSync(["python3", "/path/to/your-script.py", mediaId]);
+\`\`\``
+      : `\`\`\`bash
 #!/usr/bin/env bash
 set -euo pipefail
 
 # 在这里执行你的任务，例如调用 Python：
 # python3 /path/to/your-script.py "$OPENVOD_MEDIA_ID"
-\`\`\`
+\`\`\``;
+  const requirements =
+    runtime === "BUN"
+      ? `- 变量从 \`process.env.OPENVOD_*\` 读取。
+- 未捕获异常或非 0 退出码记为失败。
+- 超时默认 10 秒，可在事件设置里调整，最大 60 秒。`
+      : `- 变量加引号，如 \`"$OPENVOD_MEDIA_ID"\`。
+- 退出码 0 表示成功，非 0 记为失败。
+- 超时默认 10 秒，可在事件设置里调整，最大 60 秒。`;
+
+  return `${intro}
+
+## 事件
+${eventLines}
+
+## 可用变量
+${variableNote}
+
+${variableLines}
+
+## 脚本骨架
+${skeleton}
 
 ## 要求
-- 变量加引号，如 \`"$OPENVOD_MEDIA_ID"\`。
-- 退出码 0 表示成功，非 0 记为失败。
-- 超时默认 10 秒，可在事件设置里调整，最大 60 秒。${input.notes?.trim() ? `\n\n补充要求：${input.notes.trim()}` : ""}`;
+${requirements}${input.notes?.trim() ? `\n\n补充要求：${input.notes.trim()}` : ""}`;
 }

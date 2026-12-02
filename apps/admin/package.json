@@ -3,8 +3,8 @@
   "private": true,
   "license": "Apache-2.0",
   "scripts": {
-    "dev": "next dev -p ${ADMIN_PORT:-8787}",
-    "build": "next build",
+    "dev": "bun scripts/copy-monaco.ts && next dev -p ${ADMIN_PORT:-8787}",
+    "build": "bun scripts/copy-monaco.ts && next build",
     "start": "next start -p ${ADMIN_PORT:-8787}",
     "seed:admin": "bun scripts/create-admin.ts"
   },
@@ -14,6 +14,7 @@
     "@ant-design/pro-components": "^2.8.10",
     "@ant-design/v5-patch-for-react-19": "^1.0.3",
     "@lit/react": "^1.0.8",
+    "@monaco-editor/react": "^4.7.0",
     "@uimaxbai/am-lyrics": "^1.9.2",
     "@openvod/contracts": "workspace:*",
     "@openvod/crypto": "workspace:*",
@@ -30,6 +31,7 @@
     "bcryptjs": "^3.0.3",
     "better-auth": "^1.2.0",
     "dayjs": "^1.11.13",
+    "monaco-editor": "^0.58.0",
     "next": "^16.3.5",
     "react": "^19.0.0",
     "react-av-timeline": "^3.0.4",

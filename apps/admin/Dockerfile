@@ -6,6 +6,9 @@
 #   docker build -f apps/admin/Dockerfile -t <tag> .
 #
 # 运行时为 **Node 22**（ADR-0013：next build + next start）；bun 只用于安装依赖与跑构建脚本。
+# Hook 的 Node.js 脚本需要 Bun 运行时（ADR-0027）：只复制官方镜像里的二进制，不额外装包。
+FROM oven/bun:1.4-debian AS bun-runtime
+
 FROM node:22-bookworm-slim AS build
 
 # Prisma 7 已移除 Rust 查询引擎，不再需要装 openssl（ADR-0020）；ca-certificates 供 HTTPS 校验
@@ -43,6 +46,9 @@ ENV NODE_ENV=production \
     TZ=Asia/Shanghai
 WORKDIR /app
 COPY --from=build /app /app
+# Hook 的 Node.js 脚本（Bun 运行时）：二进制与 node:22-bookworm 同为 Debian bookworm glibc
+COPY --from=bun-runtime /usr/local/bin/bun /usr/local/bin/bun
+RUN bun --version > /dev/null
 
 EXPOSE 8787
 # 端口由 ADMIN_PORT 控制（默认 :8787，与 dev-workflow §1 一致）；cwd 必须是 apps/admin

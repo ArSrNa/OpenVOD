@@ -379,7 +379,7 @@ better_auth_secret`）、`worker`（`worker_poll_interval_ms, worker_lease_ms, w
 | `POST /api/admin/hooks/{id}/test` | `{event}`（必须是该 Hook 已订阅的事件） | `200 {item}`；`HookDeliveryDetail`，`is_test=true` | `400` 未订阅 / 未知事件；`404`；`409` |
 | `GET /api/admin/hook-deliveries?hook_id=&event=&status=&is_test=&limit=` | 查询参数均可选；`limit` 默认 100、上限 200 | `200 {total, items[]}`；读取前把超过 5 分钟的 `PENDING` / `RUNNING` 标记为 `FAILED`（`error=stale`） | `400` 未知事件 / 状态；`500` |
 | `GET /api/admin/hook-deliveries/{id}` | — | `200 {item}`；含 `payload` / `stdout` / `stderr` | `404` |
-| `POST /api/admin/hook-deliveries/{id}/retry` | — | `200 {item}`；复制原 payload、使用 Hook 当前脚本，`attempt` 递增 | `404`；`409` Hook 已删除 / 停用 |
+| `POST /api/admin/hook-deliveries/{id}/retry` | — | `200 {item}`；复制原 payload、使用 Hook 当前脚本与运行时，`attempt` 递增 | `404`；`409` Hook 已删除 / 停用 |
 | `DELETE /api/admin/hook-deliveries` | — | `200 {deleted}`；删除超过 30 天的记录 | `500` |
 
 `CreateHookRequest` 字段：
@@ -388,13 +388,14 @@ better_auth_secret`）、`worker`（`worker_poll_interval_ms, worker_lease_ms, w
 |---|---|---|
 | `name` | string，trim 后 1..100 | 列表展示名 |
 | `events` | `HookEventName[]`，1..9，不可重复，必须同模块 | 转码事件在 worker 执行，媒资事件在 admin 执行 |
-| `script` | string，非空，UTF-8 ≤ 64 KiB | bash 脚本原文；保存不执行 |
+| `script` | string，非空，UTF-8 ≤ 64 KiB | 脚本原文；保存不执行 |
+| `runtime` | `"BASH"`（默认）\| `"BUN"` | BASH 用 `bash` 跑 `.sh`；BUN 用 Bun 跑 Node.js / TypeScript（`.ts`） |
 | `run_as` | `"CURRENT"`（默认）\| `"ROOT"` | root 仅执行进程为 root 时可用 |
 | `timeout_ms` | int，1000..60000，默认 10000 | 超时杀整个进程组 |
 | `sort_order` | int，0..9999，默认 0 | 同一事件按此串行 |
 | `enabled` | boolean，默认 true | 关闭后事件不再匹配 |
 
-`HookDeliveryDetail` = 摘要字段 + `payload`（JSON）/ `stdout` / `stderr`；状态 `PENDING` / `RUNNING` / `SUCCESS` / `FAILED` / `TIMEOUT`。事件名、变量与 payload 契约见 spec.md §12.3。
+`HookDeliveryDetail` = 摘要字段 + `payload`（JSON）/ `stdout` / `stderr`；摘要含 `run_as` 与实际 `runtime` 快照；状态 `PENDING` / `RUNNING` / `SUCCESS` / `FAILED` / `TIMEOUT`。事件名、变量与 payload 契约见 spec.md §12.3。
 
 ---
 

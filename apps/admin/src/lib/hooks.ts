@@ -38,6 +38,7 @@ type HookRow = {
   name: string;
   script: string;
   runAs: "CURRENT" | "ROOT";
+  runtime: "BASH" | "BUN";
   timeoutMs: number;
   sortOrder: number;
   enabled: boolean;
@@ -57,6 +58,7 @@ type DeliveryRow = {
   status: string;
   payload: unknown;
   runAs: "CURRENT" | "ROOT";
+  runtime: "BASH" | "BUN";
   isTest: boolean;
   exitCode: number | null;
   stdout: string | null;
@@ -94,6 +96,7 @@ export function hookRowToDto(row: HookRow): HookDTOValue {
     name: row.name,
     script: row.script,
     run_as: row.runAs,
+    runtime: row.runtime,
     timeout_ms: row.timeoutMs,
     sort_order: row.sortOrder,
     enabled: row.enabled,
@@ -114,6 +117,7 @@ function deliverySummary(row: DeliveryRow): HookDeliverySummary {
     dedupe_key: row.dedupeKey,
     status: row.status as HookDeliverySummary["status"],
     run_as: row.runAs,
+    runtime: row.runtime,
     is_test: row.isTest,
     exit_code: row.exitCode,
     error: row.error,
@@ -147,6 +151,7 @@ const DELIVERY_SUMMARY_SELECT = {
   dedupeKey: true,
   status: true,
   runAs: true,
+  runtime: true,
   isTest: true,
   exitCode: true,
   error: true,
@@ -202,6 +207,7 @@ export async function createHook(body: unknown, createdBy: string): Promise<Hook
       data: {
         name: input.name,
         script: input.script,
+        runtime: input.runtime,
         runAs: input.run_as,
         timeoutMs: input.timeout_ms,
         sortOrder: input.sort_order,
@@ -224,6 +230,7 @@ export async function updateHook(id: string, body: unknown): Promise<HookDTOValu
   const data: Record<string, unknown> = {};
   if (input.name !== undefined) data.name = input.name;
   if (input.script !== undefined) data.script = input.script;
+  if (input.runtime !== undefined) data.runtime = input.runtime;
   if (input.run_as !== undefined) data.runAs = input.run_as;
   if (input.timeout_ms !== undefined) data.timeoutMs = input.timeout_ms;
   if (input.sort_order !== undefined) data.sortOrder = input.sort_order;

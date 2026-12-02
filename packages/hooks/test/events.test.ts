@@ -11,7 +11,7 @@ import {
   hookEventsForModule,
   validateHookEvents,
 } from "../src/events";
-import { buildHookEnv, truncateOutput } from "../src/runner";
+import { buildHookEnv, hookRuntimeSpec, truncateOutput } from "../src/runner";
 
 describe("validateHookEvents", () => {
   it("同一模块多选合法", () => {
@@ -47,6 +47,7 @@ describe("请求契约", () => {
       script: "echo hi",
     });
     expect(parsed.run_as).toBe("CURRENT");
+    expect(parsed.runtime).toBe("BASH");
     expect(parsed.timeout_ms).toBe(HOOK_LIMITS.timeoutMs);
     expect(parsed.sort_order).toBe(0);
     expect(parsed.enabled).toBe(true);
@@ -131,8 +132,25 @@ describe("payload 构造", () => {  it("上传成功带稳定去重键与 size",
   });
 });
 
-describe("执行环境", () => {
-  it("只包含 PATH / HOME / LANG / TZ 与 OPENVOD_*，不继承其它变量", () => {
+describe("运行时", () => {
+  it("Bash：hook.sh + bash --noprofile --norc", () => {
+    expect(hookRuntimeSpec("BASH")).toEqual({
+      fileName: "hook.sh",
+      command: "bash",
+      args: ["--noprofile", "--norc"],
+    });
+  });
+
+  it("Bun：hook.ts + bun run", () => {
+    expect(hookRuntimeSpec("BUN")).toEqual({
+      fileName: "hook.ts",
+      command: "bun",
+      args: ["run"],
+    });
+  });
+});
+
+describe("执行环境", () => {  it("只包含 PATH / HOME / LANG / TZ 与 OPENVOD_*，不继承其它变量", () => {
     process.env.OPENVOD_TEST_SECRET = "should-not-leak";
     const payload = buildUploadPayload({
       event: "media.upload.started",

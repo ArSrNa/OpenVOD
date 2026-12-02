@@ -21,7 +21,7 @@ import {
   type HookEventName,
   type HookVariableKey,
 } from "@openvod/hooks/events";
-import type { HookModule, HookRunAs } from "@openvod/shared";
+import type { HookModule, HookRunAs, HookRuntime } from "@openvod/shared";
 import {
   Alert,
   App,
@@ -44,9 +44,15 @@ import {
   Typography,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { buildHookPrompt } from "@/lib/hook-prompt";
 import { useTableBodyHeight } from "./tableScroll";
+
+const MonacoScriptEditor = dynamic(() => import("./MonacoScriptEditor"), {
+  ssr: false,
+  loading: () => <Input.TextArea rows={14} disabled placeholder="编辑器加载中…" />,
+});
 
 interface HookItem extends HookDTOValue {
   latest_delivery: HookDeliverySummary | null;
@@ -57,6 +63,7 @@ interface HookFormValues {
   events: HookEventName[];
   script: string;
   run_as: HookRunAs;
+  runtime: HookRuntime;
   timeout_s: number;
   sort_order: number;
   enabled: boolean;
@@ -190,6 +197,7 @@ export function HooksManager() {
 
   const selectedEvents = (Form.useWatch("events", form) ?? []) as HookEventName[];
   const runAsValue = Form.useWatch("run_as", form) as HookRunAs | undefined;
+  const runtimeValue = (Form.useWatch("runtime", form) as HookRuntime | undefined) ?? "BASH";
   const eventOptions = useMemo(() => {
     const base = hookEventsForModule(modalModule);
     const extra = (selectedEvents as string[]).filter(
@@ -239,6 +247,7 @@ export function HooksManager() {
       events: [],
       script: "",
       run_as: "CURRENT",
+      runtime: "BASH",
       timeout_s: 10,
       sort_order: 0,
       enabled: true,
@@ -255,6 +264,7 @@ export function HooksManager() {
       events: hook.events,
       script: hook.script,
       run_as: hook.run_as,
+      runtime: hook.runtime,
       timeout_s: Math.max(1, Math.round(hook.timeout_ms / 1000)),
       sort_order: hook.sort_order,
       enabled: hook.enabled,
@@ -276,6 +286,7 @@ export function HooksManager() {
         events: values.events,
         script: values.script,
         run_as: values.run_as,
+        runtime: values.runtime,
         timeout_ms: Math.round(values.timeout_s * 1000),
         sort_order: values.sort_order,
         enabled: values.enabled,
@@ -330,7 +341,12 @@ export function HooksManager() {
       message.warning("先选择触发类型");
       return;
     }
-    setPromptText(buildHookPrompt({ events }));
+    setPromptText(
+      buildHookPrompt({
+        events,
+        runtime: (form.getFieldValue("runtime") as HookRuntime | undefined) ?? "BASH",
+      }),
+    );
     setPromptOpen(true);
   };
 
@@ -471,6 +487,16 @@ export function HooksManager() {
             </Tag>
           ))}
         </Space>
+      ),
+    },
+    {
+      title: "脚本",
+      dataIndex: "runtime",
+      width: 90,
+      render: (runtime: HookRuntime) => (
+        <Tag color={runtime === "BUN" ? "geekblue" : "default"}>
+          {runtime === "BUN" ? "Bun" : "Bash"}
+        </Tag>
       ),
     },
     {
@@ -659,7 +685,7 @@ export function HooksManager() {
           loading={loading}
           pagination={{ pageSize: 20, showTotal: (total) => `共 ${total} 个事件` }}
           size="middle"
-          scroll={{ x: 1180, y: bodyHeight }}
+          scroll={{ x: 1270, y: bodyHeight }}
           locale={{
             emptyText: (
               <Empty
@@ -703,6 +729,14 @@ export function HooksManager() {
                 ]}
               />
             </Form.Item>
+            <Form.Item name="runtime" label="脚本类型" style={{ width: 170 }}>
+              <Select
+                options={[
+                  { value: "BASH", label: "Bash" },
+                  { value: "BUN", label: "Node.js（Bun）" },
+                ]}
+              />
+            </Form.Item>
             <Form.Item name="timeout_s" label="超时" style={{ width: 120 }}>
               <InputNumber min={1} max={60} addonAfter="秒" style={{ width: "100%" }} />
             </Form.Item>
@@ -737,7 +771,7 @@ export function HooksManager() {
             label={
               <Space>
                 <span>触发脚本</span>
-                <Tooltip title="使用可自定义事件完成后触发的shell脚本">
+                <Tooltip title="使用可自定义事件完成后触发的脚本">
                   <QuestionCircleOutlined style={{ color: "inherit", opacity: 0.45, cursor: "help" }} />
                 </Tooltip>
                 <Button type="link" size="small" onClick={openPrompt}>
@@ -746,12 +780,11 @@ export function HooksManager() {
               </Space>
             }
             rules={[{ required: true, message: "请输入脚本" }]}
-            extra="保存时不执行。可用 bash、coreutils、curl、jq；其它命令需要自定义镜像。"
+            extra="保存时不执行。Bash 可用 bash、coreutils、curl、jq；Node.js 用 Bun 运行时。"
           >
-            <Input.TextArea
-              rows={14}
-              placeholder={"#!/bin/bash\nset -euo pipefail\n\ncurl --fail --silent --show-error \\\n  -H 'Content-Type: application/json' \\\n  --data \"$OPENVOD_PAYLOAD\" \\\n  \"https://example.com/openvod/hook\""}
-              style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" }}
+            <MonacoScriptEditor
+              language={runtimeValue === "BUN" ? "javascript" : "shell"}
+              height={380}
             />
           </Form.Item>
 
@@ -945,6 +978,7 @@ export function HooksManager() {
               <span>事件 ID：{deliveryDetail.event_id}</span>
               {deliveryDetail.dedupe_key ? <span>去重键：{deliveryDetail.dedupe_key}</span> : null}
               <span>尝试：{deliveryDetail.attempt}</span>
+              <span>脚本：{deliveryDetail.runtime === "BUN" ? "Node.js（Bun）" : "Bash"}</span>
               <span>耗时：{deliveryDetail.duration_ms ?? "—"} ms</span>
               <span>退出码：{deliveryDetail.exit_code ?? "—"}</span>
             </Space>

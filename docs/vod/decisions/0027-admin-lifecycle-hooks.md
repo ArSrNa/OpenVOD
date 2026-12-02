@@ -181,7 +181,7 @@ Q1 不新增列，映射固定为：
 
 ### 6. AI 提示词
 
-目标脚本形态（上传成功 → webhook）：
+目标脚本形态（示例：上传成功 → webhook；脚本也可以调用 Python 或其它命令，不限定消费方式）：
 
 ```bash
 #!/usr/bin/env bash
@@ -193,8 +193,8 @@ curl --fail --silent --show-error \
   "https://example.com/openvod/hook"
 ```
 
-- 复用 ADR-0019 的静态提示词模式：`apps/admin/src/lib/hook-prompt.ts` 提供 `buildHookPrompt({ events, notes })`，输出事件语义、变量表、payload 示例、bash + curl 骨架、超时 / 退出码约定、去重键用法。
-- 提示词要求：用 `"$OPENVOD_..."` 取值并加引号；用 `curl --fail --silent --show-error`；不硬编码密钥；先判空再发请求；退出码非 0 让系统记录失败。
+- 复用 ADR-0019 的静态提示词模式：`apps/admin/src/lib/hook-prompt.ts` 提供 `buildHookPrompt({ events, notes })`，只输出事件、变量表和 bash 骨架；不绑定 webhook，示例命令可替换为 Python / 本地工具。
+- 提示词要求：用 `"$OPENVOD_..."` 取值并加引号；不硬编码密钥；退出码非 0 让系统记录失败。
 - 提示词只含字段名和示例值，不含真实 webhook URL / token；一键复制，不调用模型。
 - 编辑弹窗提供「生成 AI 提示词」按钮，带入当前选中的触发类型。
 

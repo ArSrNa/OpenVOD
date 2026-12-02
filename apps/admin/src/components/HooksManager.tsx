@@ -626,7 +626,7 @@ export function HooksManager() {
   return (
     <ProCard bordered={false}>
       <Typography.Paragraph type="secondary" style={{ marginBottom: 12 }}>
-        脚本在事件发生时执行，可把媒资信息推送到自己的 webhook。只用 bash、coreutils、curl、jq；
+        脚本在事件发生时执行，可调用任意命令（如 Python、curl）。只用 bash、coreutils、curl、jq；
         有数据访问权限的人能看到脚本内容，不要把长期密钥写进脚本。运行环境必须能执行 shell。
       </Typography.Paragraph>
       <Tabs
@@ -783,7 +783,7 @@ export function HooksManager() {
         ]}
       >
         <Typography.Paragraph type="secondary">
-          不包含真实 webhook 地址或 token；把占位 URL 换成自己的地址再发给 AI。
+          只包含事件和变量说明，不含真实地址或密钥；按需补充自己的命令。
         </Typography.Paragraph>
         <Input.TextArea
           value={promptText}
@@ -811,7 +811,7 @@ export function HooksManager() {
           <Alert
             type="warning"
             showIcon
-            message="会真实执行脚本，可能向你的 webhook 发出请求。测试环境与转码执行环境不同，结果不代表生产可执行。"
+            message="会真实执行脚本，可能产生外部请求或修改文件。测试环境与转码执行环境不同，结果不代表生产可执行。"
           />
           <Space>
             <span>触发类型：</span>

@@ -13,6 +13,7 @@ export interface MonacoScriptEditorProps {
   onChange?: (value: string) => void;
   language?: "shell" | "javascript";
   height?: number;
+  placeholder?: string;
 }
 
 export default function MonacoScriptEditor({
@@ -20,27 +21,51 @@ export default function MonacoScriptEditor({
   onChange,
   language = "shell",
   height = 380,
+  placeholder,
 }: MonacoScriptEditorProps) {
   const theme = useResolvedTheme();
   return (
-    <Editor
-      height={height}
-      language={language}
-      theme={theme === "dark" ? "vs-dark" : "vs"}
-      value={value ?? ""}
-      onChange={(next) => onChange?.(next ?? "")}
-      loading={<Skeleton active paragraph={{ rows: 8 }} />}
-      options={{
-        minimap: { enabled: false },
-        fontSize: 13,
-        lineNumbers: "on",
-        wordWrap: "on",
-        scrollBeyondLastLine: false,
-        automaticLayout: true,
-        tabSize: 2,
-        fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
-        padding: { top: 8, bottom: 8 },
-      }}
-    />
+    <div style={{ position: "relative", height }}>
+      <Editor
+        height={height}
+        language={language}
+        theme={theme === "dark" ? "vs-dark" : "vs"}
+        value={value ?? ""}
+        onChange={(next) => onChange?.(next ?? "")}
+        loading={<Skeleton active paragraph={{ rows: 8 }} />}
+        options={{
+          minimap: { enabled: false },
+          fontSize: 13,
+          lineNumbers: "on",
+          wordWrap: "on",
+          scrollBeyondLastLine: false,
+          automaticLayout: true,
+          tabSize: 2,
+          fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+          padding: { top: 8, bottom: 8 },
+        }}
+      />
+      {!value && placeholder ? (
+        <div
+          aria-hidden
+          style={{
+            position: "absolute",
+            top: 8,
+            left: 64,
+            right: 16,
+            pointerEvents: "none",
+            userSelect: "none",
+            zIndex: 1,
+            whiteSpace: "pre-wrap",
+            fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+            fontSize: 13,
+            lineHeight: 1.5,
+            color: theme === "dark" ? "rgba(255, 255, 255, 0.35)" : "rgba(0, 0, 0, 0.35)",
+          }}
+        >
+          {placeholder}
+        </div>
+      ) : null}
+    </div>
   );
 }

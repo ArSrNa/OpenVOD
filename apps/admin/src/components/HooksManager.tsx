@@ -785,6 +785,11 @@ export function HooksManager() {
             <MonacoScriptEditor
               language={runtimeValue === "BUN" ? "javascript" : "shell"}
               height={380}
+              placeholder={
+                runtimeValue === "BUN"
+                  ? "console.log('Hello World') // 将会在stdout内看到Hello World"
+                  : undefined
+              }
             />
           </Form.Item>
 

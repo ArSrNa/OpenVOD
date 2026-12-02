@@ -189,6 +189,44 @@ export interface StopJobResult {
  *   - 执行中但租约已过期（worker 失联 / 已死）：直接置 CANCELLED 收尾。
  * 写入均用 CAS（状态未变才生效），与 worker 的完成写竞态时让用户刷新重试。
  */
+/** 管理端直接取消排队任务时，补发 transcode.cancelled 需要的最小快照（ADR-0027） */
+export async function getTranscodeJobHookSnapshot(id: string): Promise<{
+  jobId: string;
+  mediaId: string;
+  mediaTitle: string;
+  mediaType: string;
+  templateId: string;
+  templateName: string;
+  attempt: number;
+} | null> {
+  const row = await db.transcodeJob
+    .findUnique({
+      where: { id },
+      select: {
+        id: true,
+        mediaId: true,
+        attempts: true,
+        templateId: true,
+        templateSnapshot: true,
+        media: { select: { title: true, mediaType: true } },
+      },
+    })
+    .catch(() => null);
+  if (!row) return null;
+  const raw = row.templateSnapshot;
+  const snapshot =
+    raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  return {
+    jobId: row.id,
+    mediaId: row.mediaId,
+    mediaTitle: row.media?.title ?? "",
+    mediaType: row.media?.mediaType ?? "",
+    templateId: String(snapshot.template_id ?? row.templateId ?? ""),
+    templateName: String(snapshot.name ?? ""),
+    attempt: row.attempts,
+  };
+}
+
 export async function stopTranscodeJob(id: string): Promise<StopJobResult> {
   const row = await db.transcodeJob
     .findUnique({ where: { id }, select: { status: true, leaseUntil: true, cancelRequestedAt: true } })

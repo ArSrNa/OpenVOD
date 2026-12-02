@@ -14,6 +14,8 @@ export interface AutoMetadataOutcome {
   probeKey: string | null;
   /** 成功：归一化摘要里的时长（未探测到为 null）；失败为 null */
   durationMs: number | null;
+  /** 成功：归一化摘要（事件派发用）；失败为 null */
+  summary: GenerateMetadataResult["summary"] | null;
   /** 失败原因（截断至 AUTO_METADATA_ERROR_MAX；仅供提示与日志，不构成错误信封） */
   error: string | null;
 }
@@ -35,12 +37,13 @@ export async function runAutoMetadata(
       generated: true,
       probeKey: result.probeKey,
       durationMs: result.summary.durationMs ?? null,
+      summary: result.summary,
       error: null,
     };
   } catch (e) {
     const error = (e instanceof Error ? e.message : String(e)).slice(0, AUTO_METADATA_ERROR_MAX);
     const log = deps.log ?? ((message: string) => console.warn(message));
     log(`[probe] 上传后自动生成元数据失败（${id}）：${error}`);
-    return { generated: false, probeKey: null, durationMs: null, error };
+    return { generated: false, probeKey: null, durationMs: null, summary: null, error };
   }
 }

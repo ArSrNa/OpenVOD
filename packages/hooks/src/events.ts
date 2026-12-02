@@ -32,6 +32,26 @@ export type HookVariableKey =
   | "outputPrefix"
   | "error"
   | "attempt"
+  | "changes"
+  | "durationMs"
+  | "width"
+  | "height"
+  | "probeKey"
+  | "trackId"
+  | "trackLabel"
+  | "trackLang"
+  | "trackAction"
+  | "isDefault"
+  | "contentVersion"
+  | "visibleTemplateIds"
+  | "defaultTemplateId"
+  | "productObjects"
+  | "productBytes"
+  | "userId"
+  | "username"
+  | "userDisplayName"
+  | "userStatus"
+  | "revokedSessions"
   | "payload";
 
 export interface HookVariableDef {
@@ -123,7 +143,7 @@ export const HOOK_VARIABLE_DEFS: Record<HookVariableKey, HookVariableDef> = {
   templateId: {
     env: "OPENVOD_TEMPLATE_ID",
     label: "模板 ID",
-    description: "任务快照里的转码模板 ID",
+    description: "转码任务快照或产物事件里的模板 ID",
     example: "tpl_720p",
   },
   templateName: {
@@ -150,6 +170,126 @@ export const HOOK_VARIABLE_DEFS: Record<HookVariableKey, HookVariableDef> = {
     description: "任务行 attempts；管理端重启会清零",
     example: "1",
   },
+  changes: {
+    env: "OPENVOD_CHANGES",
+    label: "变更字段",
+    description: "本次变更的字段名，逗号分隔（媒资 / 用户更新事件）",
+    example: "title,category_id",
+  },
+  durationMs: {
+    env: "OPENVOD_DURATION_MS",
+    label: "时长（毫秒）",
+    description: "元数据就绪时的时长；未知为空",
+    example: "123456",
+  },
+  width: {
+    env: "OPENVOD_WIDTH",
+    label: "视频宽度",
+    description: "元数据就绪时的主视频流宽度；纯音频为空",
+    example: "1920",
+  },
+  height: {
+    env: "OPENVOD_HEIGHT",
+    label: "视频高度",
+    description: "元数据就绪时的主视频流高度；纯音频为空",
+    example: "1080",
+  },
+  probeKey: {
+    env: "OPENVOD_PROBE_KEY",
+    label: "元数据对象键",
+    description: "ffprobe 原始输出的对象路径",
+    example: "metadata/00001234/probe.json",
+  },
+  trackId: {
+    env: "OPENVOD_TRACK_ID",
+    label: "轨道 ID",
+    description: "字幕 / 歌词轨道主键",
+    example: "cmueca653000191r0p1l7vctq",
+  },
+  trackLabel: {
+    env: "OPENVOD_TRACK_LABEL",
+    label: "轨道名称",
+    description: "字幕 / 歌词轨道的展示名",
+    example: "简体中文",
+  },
+  trackLang: {
+    env: "OPENVOD_TRACK_LANG",
+    label: "轨道语言",
+    description: "字幕语言（BCP-47）；歌词为空",
+    example: "zh-CN",
+  },
+  trackAction: {
+    env: "OPENVOD_TRACK_ACTION",
+    label: "轨道变更动作",
+    description: "created / updated / deleted / content_replaced",
+    example: "created",
+  },
+  isDefault: {
+    env: "OPENVOD_IS_DEFAULT",
+    label: "是否默认轨",
+    description: "true / false",
+    example: "true",
+  },
+  contentVersion: {
+    env: "OPENVOD_CONTENT_VERSION",
+    label: "内容版本号",
+    description: "轨道内容版本；文本覆盖会 +1",
+    example: "2",
+  },
+  visibleTemplateIds: {
+    env: "OPENVOD_VISIBLE_TEMPLATE_IDS",
+    label: "展示模板 ID",
+    description: "逗号分隔；空 = 未限制（全部展示）",
+    example: "tpl_720p,tpl_1080p",
+  },
+  defaultTemplateId: {
+    env: "OPENVOD_DEFAULT_TEMPLATE_ID",
+    label: "默认模板 ID",
+    description: "媒资级默认模板；空 = 回退全局默认",
+    example: "tpl_720p",
+  },
+  productObjects: {
+    env: "OPENVOD_PRODUCT_OBJECTS",
+    label: "删除对象数",
+    description: "本次删除的产物对象数量",
+    example: "12",
+  },
+  productBytes: {
+    env: "OPENVOD_PRODUCT_BYTES",
+    label: "删除字节数",
+    description: "本次删除的产物对象总字节数",
+    example: "12345678",
+  },
+  userId: {
+    env: "OPENVOD_USER_ID",
+    label: "用户 ID",
+    description: "播放端用户主键",
+    example: "cmueca653000191r0p1l7vctq",
+  },
+  username: {
+    env: "OPENVOD_USERNAME",
+    label: "用户名",
+    description: "播放端登录名",
+    example: "alice",
+  },
+  userDisplayName: {
+    env: "OPENVOD_USER_DISPLAY_NAME",
+    label: "用户展示名",
+    description: "可空",
+    example: "Alice",
+  },
+  userStatus: {
+    env: "OPENVOD_USER_STATUS",
+    label: "用户状态",
+    description: "ACTIVE / DISABLED",
+    example: "ACTIVE",
+  },
+  revokedSessions: {
+    env: "OPENVOD_REVOKED_SESSIONS",
+    label: "吊销会话数",
+    description: "本次操作吊销的播放会话数；不涉及会话的事件为空",
+    example: "2",
+  },
   payload: {
     env: "OPENVOD_PAYLOAD",
     label: "完整 payload",
@@ -164,7 +304,7 @@ export interface HookEventMeta {
   module: HookModule;
   process: HookEventProcess;
   description: string;
-  /** 首版「事件管理」菜单只放 true 的 6 个（ADR-0027） */
+  /** 是否出现在「事件管理」菜单；false 的事件仍可通过 API 绑定 */
   inFirstVersion: boolean;
   /** 该事件会提供的变量（环境变量始终全部存在，缺失为空串） */
   variables: HookVariableKey[];
@@ -196,6 +336,18 @@ const BASE_TRANSCODE_VARIABLES: HookVariableKey[] = [
   "templateId",
   "templateName",
   "attempt",
+  "payload",
+];
+
+const BASE_USER_VARIABLES: HookVariableKey[] = [
+  "event",
+  "eventName",
+  "eventId",
+  "occurredAt",
+  "userId",
+  "username",
+  "userDisplayName",
+  "userStatus",
   "payload",
 ];
 
@@ -233,8 +385,77 @@ export const HOOK_EVENT_META = {
     module: "media",
     process: "admin",
     description: "用户主动取消上传；与失败分开",
-    inFirstVersion: false,
+    inFirstVersion: true,
     variables: [...BASE_MEDIA_VARIABLES, "error"],
+  },
+  "media.updated": {
+    event: "media.updated",
+    label: "媒资更新",
+    module: "media",
+    process: "admin",
+    description: "重命名、描述、标签、分类或自定义上传时间保存成功后触发",
+    inFirstVersion: true,
+    variables: [...BASE_MEDIA_VARIABLES, "changes"],
+  },
+  "media.metadata.ready": {
+    event: "media.metadata.ready",
+    label: "元数据就绪",
+    module: "media",
+    process: "admin",
+    description: "ffprobe 摘要写回媒资后触发；手动重跑会再次触发",
+    inFirstVersion: true,
+    variables: [...BASE_MEDIA_VARIABLES, "durationMs", "width", "height", "probeKey"],
+  },
+  "media.subtitle.changed": {
+    event: "media.subtitle.changed",
+    label: "字幕变更",
+    module: "media",
+    process: "admin",
+    description: "字幕轨道新建、更新、删除或文本覆盖后触发",
+    inFirstVersion: true,
+    variables: [
+      ...BASE_MEDIA_VARIABLES,
+      "trackId",
+      "trackLabel",
+      "trackLang",
+      "trackAction",
+      "isDefault",
+      "contentVersion",
+    ],
+  },
+  "media.lyrics.changed": {
+    event: "media.lyrics.changed",
+    label: "歌词变更",
+    module: "media",
+    process: "admin",
+    description: "歌词轨道新建、更新、删除或文本覆盖后触发",
+    inFirstVersion: true,
+    variables: [
+      ...BASE_MEDIA_VARIABLES,
+      "trackId",
+      "trackLabel",
+      "trackAction",
+      "isDefault",
+      "contentVersion",
+    ],
+  },
+  "media.product_settings.updated": {
+    event: "media.product_settings.updated",
+    label: "产物展示变更",
+    module: "media",
+    process: "admin",
+    description: "媒资的产物展示范围或默认产物保存后触发",
+    inFirstVersion: true,
+    variables: [...BASE_MEDIA_VARIABLES, "visibleTemplateIds", "defaultTemplateId"],
+  },
+  "media.products.deleted": {
+    event: "media.products.deleted",
+    label: "产物删除",
+    module: "media",
+    process: "admin",
+    description: "删除某个模板的转码产物后触发；只删存储对象，不动密钥与任务历史",
+    inFirstVersion: true,
+    variables: [...BASE_MEDIA_VARIABLES, "templateId", "productObjects", "productBytes"],
   },
   "media.deleted": {
     event: "media.deleted",
@@ -242,7 +463,7 @@ export const HOOK_EVENT_META = {
     module: "media",
     process: "admin",
     description: "媒资删除成功后触发",
-    inFirstVersion: false,
+    inFirstVersion: true,
     variables: BASE_MEDIA_VARIABLES,
   },
   "transcode.started": {
@@ -277,13 +498,50 @@ export const HOOK_EVENT_META = {
     label: "转码取消",
     module: "transcode",
     process: "worker",
-    description: "任务被取消；不是故障",
-    inFirstVersion: false,
+    description:
+      "任务被取消；执行中取消由 worker 派发，排队任务被管理端直接取消时由 admin 派发",
+    inFirstVersion: true,
     variables: [...BASE_TRANSCODE_VARIABLES, "error"],
+  },
+  "user.created": {
+    event: "user.created",
+    label: "用户创建",
+    module: "user",
+    process: "admin",
+    description: "播放端用户创建成功后触发",
+    inFirstVersion: true,
+    variables: BASE_USER_VARIABLES,
+  },
+  "user.updated": {
+    event: "user.updated",
+    label: "用户更新",
+    module: "user",
+    process: "admin",
+    description: "播放端用户信息、状态或分发策略保存成功后触发",
+    inFirstVersion: true,
+    variables: [...BASE_USER_VARIABLES, "changes", "revokedSessions"],
+  },
+  "user.sessions.revoked": {
+    event: "user.sessions.revoked",
+    label: "会话吊销",
+    module: "user",
+    process: "admin",
+    description: "该用户全部播放会话被吊销后触发（封禁 / 重置密码 / 手动吊销）",
+    inFirstVersion: true,
+    variables: [...BASE_USER_VARIABLES, "revokedSessions"],
+  },
+  "user.deleted": {
+    event: "user.deleted",
+    label: "用户删除",
+    module: "user",
+    process: "admin",
+    description: "播放端用户删除成功后触发；播放会话随用户级联删除",
+    inFirstVersion: true,
+    variables: [...BASE_USER_VARIABLES, "revokedSessions"],
   },
 } satisfies Record<HookEventName, HookEventMeta>;
 
-/** 首版菜单里的 6 个事件（顺序即界面顺序） */
+/** 菜单里的事件（顺序即界面顺序） */
 export const HOOK_FIRST_VERSION_EVENTS: HookEventName[] = HOOK_EVENT_NAMES.filter(
   (event) => HOOK_EVENT_META[event].inFirstVersion,
 );
@@ -310,7 +568,7 @@ export function validateHookEvents(events: readonly string[]): string | null {
   if (new Set(events).size !== events.length) return "触发类型不能重复";
   if (!events.every(isHookEventName)) return "包含未知的触发类型";
   const modules = new Set(events.map((event) => hookEventModule(event as HookEventName)));
-  if (modules.size > 1) return "一个事件只能绑定同一模块的触发类型（转码事件 / 媒资事件）";
+  if (modules.size > 1) return "一个事件只能绑定同一模块的触发类型（转码事件 / 媒资事件 / 用户事件）";
   return null;
 }
 
@@ -349,6 +607,49 @@ export interface HookPayloadOutput {
   encrypted?: boolean;
 }
 
+export interface HookPayloadMetadata {
+  probe_key: string;
+  container?: string | null;
+  duration_ms?: number | null;
+  width?: number | null;
+  height?: number | null;
+  video_codec?: string | null;
+}
+
+export type HookTrackAction = "created" | "updated" | "deleted" | "content_replaced";
+
+export interface HookPayloadTrack {
+  action: HookTrackAction;
+  track_id: string;
+  label: string;
+  is_default?: boolean;
+  /** 字幕语言；歌词为空 */
+  lang?: string;
+  bytes?: number;
+  content_version?: number;
+}
+
+export interface HookPayloadProductSettings {
+  visible_template_ids: string[] | null;
+  default_template_id: string | null;
+}
+
+export interface HookPayloadProductDeleted {
+  template_id: string;
+  objects: number;
+  bytes: number;
+}
+
+export interface HookPayloadUser {
+  id: string;
+  username: string;
+  display_name?: string | null;
+  status?: string;
+  max_concurrent_sessions?: number;
+  concurrency_mode?: string;
+  revoked_sessions?: number;
+}
+
 export interface HookEventPayload {
   version: 1;
   event: HookEventName;
@@ -359,6 +660,13 @@ export interface HookEventPayload {
   upload?: HookPayloadUpload;
   transcode?: HookPayloadTranscode;
   output?: HookPayloadOutput;
+  changes?: string[];
+  metadata?: HookPayloadMetadata;
+  subtitle?: HookPayloadTrack;
+  lyrics?: HookPayloadTrack;
+  product_settings?: HookPayloadProductSettings;
+  product_deleted?: HookPayloadProductDeleted;
+  user?: HookPayloadUser;
   error?: string;
 }
 
@@ -369,23 +677,22 @@ export type MediaEventName =
   | "media.upload.aborted"
   | "media.deleted";
 
-export interface UploadEventInput {
-  event: MediaEventName;
+interface MediaPayloadBaseInput {
   mediaId: string;
   title: string;
   mediaType: string;
-  sourceKey: string;
-  size?: number | null;
-  error?: string | null;
+  sourceKey?: string | null;
   eventId?: string;
   occurredAt?: string;
 }
 
-/** 上传 / 媒资事件 payload；filename 固定取 title（Q1：不保留原始文件名） */
-export function buildUploadPayload(input: UploadEventInput): HookEventPayload {
+function buildMediaBasePayload(
+  event: HookEventName,
+  input: MediaPayloadBaseInput,
+): HookEventPayload {
   const payload: HookEventPayload = {
     version: 1,
-    event: input.event,
+    event,
     event_id: input.eventId ?? newEventId(),
     occurred_at: input.occurredAt ?? new Date().toISOString(),
     media: {
@@ -393,16 +700,103 @@ export function buildUploadPayload(input: UploadEventInput): HookEventPayload {
       title: input.title,
       type: input.mediaType,
     },
-    upload: {
-      filename: input.title,
-      source_key: input.sourceKey,
-    },
   };
-  if (input.size != null) payload.upload!.size = input.size;
+  payload.upload = { filename: input.title, source_key: input.sourceKey ?? "" };
+  return payload;
+}
+
+export interface UploadEventInput extends MediaPayloadBaseInput {
+  event: MediaEventName;
+  sourceKey: string;
+  size?: number | null;
+  error?: string | null;
+}
+
+/** 上传 / 媒资删除事件 payload；filename 固定取 title（Q1：不保留原始文件名） */
+export function buildUploadPayload(input: UploadEventInput): HookEventPayload {
+  const payload = buildMediaBasePayload(input.event, input);
+  if (input.size != null) {
+    payload.upload = { ...payload.upload!, size: input.size };
+  }
   if (input.event === "media.upload.completed") {
     payload.dedupe_key = `media.upload.completed:${input.mediaId}`;
   }
   if (input.error) payload.error = input.error;
+  return payload;
+}
+
+export type MediaLifecycleEventName =
+  | "media.updated"
+  | "media.metadata.ready"
+  | "media.subtitle.changed"
+  | "media.lyrics.changed"
+  | "media.product_settings.updated"
+  | "media.products.deleted";
+
+export interface MediaEventInput extends MediaPayloadBaseInput {
+  event: MediaLifecycleEventName;
+  changes?: string[];
+  metadata?: HookPayloadMetadata;
+  subtitle?: HookPayloadTrack;
+  lyrics?: HookPayloadTrack;
+  productSettings?: HookPayloadProductSettings;
+  productDeleted?: HookPayloadProductDeleted;
+}
+
+/** 媒资更新 / 元数据 / 字幕 / 歌词 / 产物事件 payload；只放摘要，不放正文 */
+export function buildMediaEventPayload(input: MediaEventInput): HookEventPayload {
+  const payload = buildMediaBasePayload(input.event, input);
+  if (input.changes?.length) payload.changes = input.changes;
+  if (input.metadata) payload.metadata = input.metadata;
+  if (input.subtitle) payload.subtitle = input.subtitle;
+  if (input.lyrics) payload.lyrics = input.lyrics;
+  if (input.productSettings) payload.product_settings = input.productSettings;
+  if (input.productDeleted) payload.product_deleted = input.productDeleted;
+  return payload;
+}
+
+export type UserEventName =
+  | "user.created"
+  | "user.updated"
+  | "user.sessions.revoked"
+  | "user.deleted";
+
+export interface UserEventInput {
+  event: UserEventName;
+  userId: string;
+  username: string;
+  displayName?: string | null;
+  status?: string;
+  maxConcurrentSessions?: number;
+  concurrencyMode?: string;
+  changes?: string[];
+  revokedSessions?: number;
+  eventId?: string;
+  occurredAt?: string;
+}
+
+/** 播放端用户事件 payload；不含口令、哈希或会话凭据 */
+export function buildUserPayload(input: UserEventInput): HookEventPayload {
+  const payload: HookEventPayload = {
+    version: 1,
+    event: input.event,
+    event_id: input.eventId ?? newEventId(),
+    occurred_at: input.occurredAt ?? new Date().toISOString(),
+    user: {
+      id: input.userId,
+      username: input.username,
+    },
+  };
+  if (input.displayName !== undefined) payload.user!.display_name = input.displayName;
+  if (input.status) payload.user!.status = input.status;
+  if (input.maxConcurrentSessions !== undefined) {
+    payload.user!.max_concurrent_sessions = input.maxConcurrentSessions;
+  }
+  if (input.concurrencyMode) payload.user!.concurrency_mode = input.concurrencyMode;
+  if (input.changes?.length) payload.changes = input.changes;
+  if (input.revokedSessions !== undefined) {
+    payload.user!.revoked_sessions = input.revokedSessions;
+  }
   return payload;
 }
 
@@ -497,20 +891,108 @@ export function buildMockPayload(event: HookEventName): HookEventPayload {
       occurredAt,
     });
   }
-  return buildUploadPayload({
-    event: event as MediaEventName,
+  if (event.startsWith("user.")) {
+    return buildUserPayload({
+      event: event as UserEventName,
+      userId: "user_mock_0001",
+      username: "demo",
+      displayName: "示例用户",
+      status: "ACTIVE",
+      maxConcurrentSessions: 2,
+      concurrencyMode: "limit",
+      changes: event === "user.updated" ? ["display_name"] : undefined,
+      revokedSessions:
+        event === "user.sessions.revoked" || event === "user.deleted" ? 3 : undefined,
+      eventId: "evt_mock_user",
+      occurredAt,
+    });
+  }
+
+  const mediaBase = {
     mediaId: "00000000",
     title: "示例媒资",
     mediaType: "VIDEO",
     sourceKey: "original/00000000.mp4",
-    size: 12345678,
-    error:
-      event === "media.upload.failed"
-        ? "示例错误：对象存储写入失败"
-        : event === "media.upload.aborted"
-          ? "cancelled"
-          : null,
     eventId: "evt_mock_media",
     occurredAt,
-  });
+  };
+  switch (event) {
+    case "media.updated":
+      return buildMediaEventPayload({
+        event,
+        ...mediaBase,
+        changes: ["title", "tags"],
+      });
+    case "media.metadata.ready":
+      return buildMediaEventPayload({
+        event,
+        ...mediaBase,
+        metadata: {
+          probe_key: "metadata/00000000/probe.json",
+          container: "mov,mp4,m4a,3gp,3g2,mj2",
+          duration_ms: 123456,
+          width: 1920,
+          height: 1080,
+          video_codec: "h264",
+        },
+      });
+    case "media.subtitle.changed":
+      return buildMediaEventPayload({
+        event,
+        ...mediaBase,
+        subtitle: {
+          action: "created",
+          track_id: "cm_mock_subtitle",
+          lang: "zh-CN",
+          label: "简体中文",
+          is_default: true,
+          bytes: 1234,
+          content_version: 1,
+        },
+      });
+    case "media.lyrics.changed":
+      return buildMediaEventPayload({
+        event,
+        ...mediaBase,
+        lyrics: {
+          action: "content_replaced",
+          track_id: "cm_mock_lyrics",
+          label: "主题曲",
+          is_default: true,
+          bytes: 2345,
+          content_version: 2,
+        },
+      });
+    case "media.product_settings.updated":
+      return buildMediaEventPayload({
+        event,
+        ...mediaBase,
+        productSettings: {
+          visible_template_ids: ["tpl_mock_720p", "tpl_mock_1080p"],
+          default_template_id: "tpl_mock_720p",
+        },
+      });
+    case "media.products.deleted":
+      return buildMediaEventPayload({
+        event,
+        ...mediaBase,
+        productDeleted: {
+          template_id: "tpl_mock_720p",
+          objects: 12,
+          bytes: 12345678,
+        },
+      });
+    default:
+      return buildUploadPayload({
+        event: event as MediaEventName,
+        ...mediaBase,
+        size: 12345678,
+        error:
+          event === "media.upload.failed"
+            ? "示例错误：对象存储写入失败"
+            : event === "media.upload.aborted"
+              ? "cancelled"
+              : null,
+      });
+  }
 }

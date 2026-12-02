@@ -486,7 +486,7 @@ export const SETTING_TTL_LIMITS = {
 } as const;
 
 // ---- 生命周期 Hook（ADR-0027）----
-export const HOOK_MODULES = ["media", "transcode"] as const;
+export const HOOK_MODULES = ["media", "transcode", "user"] as const;
 export type HookModule = (typeof HOOK_MODULES)[number];
 
 export const HOOK_EVENT_NAMES = [
@@ -494,11 +494,21 @@ export const HOOK_EVENT_NAMES = [
   "media.upload.completed",
   "media.upload.failed",
   "media.upload.aborted",
+  "media.updated",
+  "media.metadata.ready",
+  "media.subtitle.changed",
+  "media.lyrics.changed",
+  "media.product_settings.updated",
+  "media.products.deleted",
   "media.deleted",
   "transcode.started",
   "transcode.completed",
   "transcode.failed",
   "transcode.cancelled",
+  "user.created",
+  "user.updated",
+  "user.sessions.revoked",
+  "user.deleted",
 ] as const;
 export type HookEventName = (typeof HOOK_EVENT_NAMES)[number];
 
@@ -507,11 +517,21 @@ export const HOOK_EVENT_MODULE: Record<HookEventName, HookModule> = {
   "media.upload.completed": "media",
   "media.upload.failed": "media",
   "media.upload.aborted": "media",
+  "media.updated": "media",
+  "media.metadata.ready": "media",
+  "media.subtitle.changed": "media",
+  "media.lyrics.changed": "media",
+  "media.product_settings.updated": "media",
+  "media.products.deleted": "media",
   "media.deleted": "media",
   "transcode.started": "transcode",
   "transcode.completed": "transcode",
   "transcode.failed": "transcode",
   "transcode.cancelled": "transcode",
+  "user.created": "user",
+  "user.updated": "user",
+  "user.sessions.revoked": "user",
+  "user.deleted": "user",
 };
 
 export const HOOK_RUN_AS = ["CURRENT", "ROOT"] as const;

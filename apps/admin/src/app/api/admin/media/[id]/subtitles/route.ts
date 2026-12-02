@@ -6,8 +6,9 @@
 //         → 服务端结构化校验（§7.3）→ 生成 trackId → 写 proceed/{id}/subtitles/{trackId}.vtt
 //         → 落 media_subtitles（status=READY）→ 审计 subtitle.create
 // 说明：语言与校验失败原因直接回显（400）；同媒资同语言 409；媒资未入库 404。
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { apiError, apiJson, auditAction, getAdminSession, unauthorized } from "@/lib/api";
+import { dispatchMediaHookEvent } from "@/lib/media-hook-events";
 import {
   createSubtitle,
   defaultSubtitleDeps,
@@ -60,6 +61,19 @@ export async function POST(req: NextRequest, ctx: Ctx): Promise<NextResponse> {
       is_default: item.is_default,
       bytes: item.bytes,
     });
+    after(() =>
+      dispatchMediaHookEvent("media.subtitle.changed", id, {
+        subtitle: {
+          action: "created",
+          track_id: item.id,
+          lang: item.lang,
+          label: item.label,
+          is_default: item.is_default,
+          bytes: item.bytes,
+          content_version: item.content_version,
+        },
+      }).catch((e) => console.error("[hooks] media.subtitle.changed 派发失败:", (e as Error).message)),
+    );
     return apiJson({ item }, 201);
   } catch (e) {
     return subtitleErrorResponse(e);

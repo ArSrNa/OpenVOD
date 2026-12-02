@@ -22,6 +22,7 @@ import {
   updateMediaMetadata,
   updateMediaUploadedAt,
 } from "@/lib/media";
+import { dispatchMediaHookEvent } from "@/lib/media-hook-events";
 
 export const dynamic = "force-dynamic";
 
@@ -53,6 +54,12 @@ export async function PATCH(req: NextRequest, ctx: Ctx): Promise<NextResponse> {
     const parsed = UpdateMediaRequest.safeParse(await req.json().catch(() => null));
     if (!parsed.success) return apiError("bad_request", firstIssue(parsed.error), 400);
     const input = parsed.data;
+    const changes: string[] = [];
+    if (input.title !== undefined) changes.push("title");
+    if (input.uploaded_at !== undefined) changes.push("uploaded_at");
+    if (input.description !== undefined) changes.push("description");
+    if (input.tags !== undefined) changes.push("tags");
+    if (input.category_id !== undefined) changes.push("category_id");
 
     const result: Record<string, unknown> = { id };
     if (input.title !== undefined) {
@@ -91,6 +98,13 @@ export async function PATCH(req: NextRequest, ctx: Ctx): Promise<NextResponse> {
       result.customData = updated.customData;
       result.customDataKey = updated.customObjectKey;
       result.customDataWritten = updated.customObjectWritten;
+    }
+    if (changes.length) {
+      after(() =>
+        dispatchMediaHookEvent("media.updated", id, { changes }).catch((e) =>
+          console.error("[hooks] media.updated 派发失败:", (e as Error).message),
+        ),
+      );
     }
     return apiJson(result);
   } catch (e) {

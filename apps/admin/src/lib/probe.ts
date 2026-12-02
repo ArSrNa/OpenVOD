@@ -13,6 +13,7 @@ import { extractEmbeddedCover, hasEmbeddedArtwork } from "./cover-extract";
 import { MediaError, assertMediaId, resolveOriginalKey } from "./media";
 import { runAutoMetadata, type AutoMetadataOutcome } from "./probe-auto";
 import { FFPROBE_HINT, probeFFprobeAvailability } from "./ffprobe-env";
+import { dispatchMediaHookEvent, metadataEventExtra } from "./media-hook-events";
 
 const db = getDb<any>();
 
@@ -114,5 +115,13 @@ export async function generateMetadata(id: string): Promise<GenerateMetadataResu
  * 用户可在列表「更多 → 生成元数据」手动重跑（幂等覆盖）。
  */
 export async function tryGenerateMetadata(id: string): Promise<AutoMetadataOutcome> {
-  return runAutoMetadata(id, { generate: generateMetadata });
+  const outcome = await runAutoMetadata(id, { generate: generateMetadata });
+  if (outcome.generated && outcome.summary) {
+    await dispatchMediaHookEvent(
+      "media.metadata.ready",
+      id,
+      metadataEventExtra(outcome.probeKey ?? "", outcome.summary),
+    ).catch((e) => console.error("[hooks] media.metadata.ready 派发失败:", (e as Error).message));
+  }
+  return outcome;
 }

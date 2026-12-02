@@ -205,7 +205,13 @@ export async function deleteLyrics(mediaId: string, trackId: string) {
   if (!row) throw new LyricsError("not_found", `歌词轨道不存在：${trackId}`, 404);
   await (await getStorage()).delete(row.storageKey).catch(() => {});
   await db().mediaLyrics.delete({ where: { id: trackId } });
-  return { id: row.id };
+  return {
+    id: row.id,
+    label: row.label,
+    is_default: row.isDefault,
+    bytes: row.bytes,
+    content_version: row.contentVersion,
+  };
 }
 
 export function lyricsErrorResponse(e: unknown): NextResponse {

@@ -1,12 +1,18 @@
 ---
-description: OpenVOD 项目 commit 与 PR 工作流约定（何时建分支提 PR、何时仅本地 commit）
+description: OpenVOD 项目 commit 与 PR 工作流约定（分支红线、何时建分支提 PR、何时仅本地 commit）
 alwaysApply: true
 enabled: true
 ---
 
 # commit 与 PR 工作流约定
 
-收到用户的 commit / PR 指令时，先判断指令类型，再走对应流程：
+## 分支红线（最高优先级，不得绕过）
+
+- **所有 Agent 的任何代码改动，一律基于 `demo` 分支**：先从 `demo` 新建分支，再提交，最后向 `demo` 开 PR。
+- **禁止直接提交到 `main`**；**禁止向 `main` 开 PR**。平台已配置拦截，此类操作会被拒绝。
+- 当前若在 `main` 上：先 `git switch -c <分支名> demo` 把未提交改动带过去，不得在 `main` 上 commit。
+- 不得用 `--no-verify`、强推、改保护规则等方式绕过拦截；被拦截时停下来告知用户，不要换路径重试。
+- 动 `main` 只能由人工执行。
 
 ## 场景一：用户说 "commit + 提交 PR"（或明确要求提 PR）
 
@@ -21,7 +27,7 @@ enabled: true
 
 ## 场景二：用户只说 "commit"
 
-直接在**当前分支**提交即可：
+直接在**当前分支**提交即可（前提：当前分支不是 `main`；在 `main` 上按分支红线先切分支）：
 
 - 不新建分支
 - 不推送、不创建 PR（除非用户额外要求）
@@ -31,3 +37,4 @@ enabled: true
 - 两个场景都使用 conventional commits 提交信息。
 - PR 标题保持语义化提交格式；描述区写背景、改动点、验证方式。
 - 合并 PR 由人工执行，AI 只负责提交。
+

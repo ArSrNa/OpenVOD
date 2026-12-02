@@ -605,7 +605,7 @@ export function WatermarkManager() {
                   </Form.Item>
                 ) : (
                   <Form.Item name="text_pct" label="字号 = 画面高 ×" rules={[{ required: true, message: "请输入百分比" }]}>
-                    <InputNumber min={1} max={100} precision={0} addonAfter="%" style={{ width: 140 }} />
+                    <InputNumber min={1} max={100} precision={0} suffix="%" style={{ width: 140 }} />
                   </Form.Item>
                 )}
                 <Space size="middle" style={{ display: "flex" }} align="baseline">
@@ -682,10 +682,10 @@ export function WatermarkManager() {
                 ) : (
                   <Space size="middle" style={{ display: "flex" }} align="baseline">
                     <Form.Item name="pct_width" label="宽 = 画面宽 ×" tooltip="宽高至少填一项；仅填一项时按原图宽高比等比缩放">
-                      <InputNumber min={1} max={100} precision={0} addonAfter="%" style={{ width: 130 }} />
+                      <InputNumber min={1} max={100} precision={0} suffix="%" style={{ width: 130 }} />
                     </Form.Item>
                     <Form.Item name="pct_height" label="高 = 画面高 ×">
-                      <InputNumber min={1} max={100} precision={0} addonAfter="%" style={{ width: 130 }} />
+                      <InputNumber min={1} max={100} precision={0} suffix="%" style={{ width: 130 }} />
                     </Form.Item>
                     <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                       两项同时填写按对应边分别缩放（允许变形）

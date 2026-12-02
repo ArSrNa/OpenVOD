@@ -6,6 +6,9 @@
 #   docker build -f apps/admin/Dockerfile -t <tag> .
 #
 # 运行时为 **Node 22**（ADR-0013：next build + next start）；bun 只用于安装依赖与跑构建脚本。
+# Hook 的 Node.js 脚本需要 Bun 运行时（ADR-0027）：只复制官方镜像里的二进制，不额外装包。
+FROM oven/bun:1.4-debian AS bun-runtime
+
 FROM node:22-bookworm-slim AS build
 
 # Prisma 7 已移除 Rust 查询引擎，不再需要装 openssl（ADR-0020）；ca-certificates 供 HTTPS 校验
@@ -31,15 +34,21 @@ FROM node:22-bookworm-slim AS runtime
 # 「生成元数据」与「水印图片宽高探测」都在 admin 进程内就地跑 ffprobe
 # （源片走 S3 预签名 URL 流，字节不进函数/内存）。镜像缺它 → 两个接口直接 500
 # 「运行环境无法执行 ffprobe」（2026-11-13 实报）。构建阶段不需要：next build 不探测。
+# curl + jq 是生命周期 Hook 的保证命令（ADR-0027 §7）：Hook 脚本只保证 bash + coreutils + curl + jq。
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates ffmpeg \
+ && apt-get install -y --no-install-recommends ca-certificates ffmpeg curl jq \
  && rm -rf /var/lib/apt/lists/* \
- && ffprobe -version > /dev/null
+ && ffprobe -version > /dev/null \
+ && curl --version > /dev/null \
+ && jq --version > /dev/null
 
 ENV NODE_ENV=production \
     TZ=Asia/Shanghai
 WORKDIR /app
 COPY --from=build /app /app
+# Hook 的 Node.js 脚本（Bun 运行时）：二进制与 node:22-bookworm 同为 Debian bookworm glibc
+COPY --from=bun-runtime /usr/local/bin/bun /usr/local/bin/bun
+RUN bun --version > /dev/null
 
 EXPOSE 8787
 # 端口由 ADMIN_PORT 控制（默认 :8787，与 dev-workflow §1 一致）；cwd 必须是 apps/admin

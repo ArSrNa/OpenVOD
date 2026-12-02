@@ -1,0 +1,18 @@
+{
+  "name": "@openvod/hooks",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/events.ts",
+    "./events": "./src/events.ts",
+    "./runner": "./src/runner.ts"
+  },
+  "dependencies": {
+    "@openvod/db": "workspace:*",
+    "@openvod/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "@openvod/contracts": "workspace:*"
+  }
+}

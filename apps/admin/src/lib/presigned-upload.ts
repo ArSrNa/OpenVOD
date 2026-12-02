@@ -95,12 +95,14 @@ export function uploadToStorage(
   let settled = false;
   let abortXhr: (() => void) | null = null;
   let cleaned = false;
+  /** 用户主动取消 = cancelled；上传 / 完成失败带错误原因（ADR-0027 区分 aborted / failed） */
+  let abortReason: string | null = null;
 
   /** 丢弃服务端占位（取消 / 失败 / 过期）；complete 已响应则跳过——此时媒资已成立 */
-  const cleanup = (): void => {
+  const cleanup = (reason: string): void => {
     if (cleaned || !mediaId || settled) return;
     cleaned = true;
-    void requestJson("/api/admin/media/upload/abort", { id: mediaId }).catch(() => {});
+    void requestJson("/api/admin/media/upload/abort", { id: mediaId, reason }).catch(() => {});
   };
 
   const promise = (async (): Promise<{ mediaId: string }> => {
@@ -125,7 +127,7 @@ export function uploadToStorage(
     return { mediaId: typeof done.id === "string" ? done.id : id };
   })().catch((e: unknown) => {
     if (e instanceof UploadUnauthorizedError) throw e; // 会话失效：清理同样会 401，直接交给队列
-    cleanup();
+    cleanup(abortReason ?? (e instanceof Error ? e.message : "upload_failed"));
     if (controller.signal.aborted) throw new UploadCanceledError();
     throw e;
   });
@@ -134,6 +136,7 @@ export function uploadToStorage(
     promise,
     abort() {
       // 只拆链路，清理交给上面的 catch：等 PUT / fetch 真正中断后再删，避免对象随后落盘成孤儿
+      abortReason = "cancelled";
       abortXhr?.();
       controller.abort();
     },

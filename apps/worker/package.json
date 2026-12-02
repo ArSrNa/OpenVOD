@@ -11,6 +11,7 @@
     "@openvod/contracts": "workspace:*",
     "@openvod/crypto": "workspace:*",
     "@openvod/db": "workspace:*",
+    "@openvod/hooks": "workspace:*",
     "@openvod/shared": "workspace:*",
     "@openvod/storage": "workspace:*",
     "@openvod/transcode": "workspace:*"

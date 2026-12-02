@@ -25,14 +25,30 @@ export interface TranscodeJobRow {
   startedAt: Date | null;
 }
 
+/** claim 内部顺带收尾的任务（ADR-0027：终态事件不能漏掉这两条路径） */
+export interface SettledJob {
+  job: TranscodeJobRow;
+  status: "CANCELLED" | "FAILED";
+  error: string | null;
+}
+
+export interface ClaimResult {
+  job: TranscodeJobRow | null;
+  settled: SettledJob[];
+}
+
 export interface TranscodeJobStore {
-  /** 认领一个可执行任务（已把 status 推进到 PROBING 并续上 lease）；无可执行任务返回 null */
-  claim(opts: { leaseMs: number; maxAttempts: number }): Promise<TranscodeJobRow | null>;
+  /**
+   * 认领一个可执行任务（已把 status 推进到 PROBING 并续上 lease）；无可执行任务返回 null。
+   * 顺带把「取消请求已生效 / 超过重试上限」的任务收尾到终态，并由 settled 带回，
+   * 让调用方补发 transcode.cancelled / transcode.failed（ADR-0027）。
+   */
+  claim(opts: { leaseMs: number; maxAttempts: number }): Promise<ClaimResult>;
   /**
    * 定向认领指定任务（invoked 模式，ADR-0017 修订）：唤醒载荷已带 jobId，不做队列扫描；
    * 语义与 claim 完全一致（CAS + lease + attempts 上限），重复投递时只有一次能抢到。
    */
-  claimById(id: string, opts: { leaseMs: number; maxAttempts: number }): Promise<TranscodeJobRow | null>;
+  claimById(id: string, opts: { leaseMs: number; maxAttempts: number }): Promise<ClaimResult>;
   setStatus(
     id: string,
     status: JobStatusName,
@@ -88,6 +104,23 @@ export function clampLastError(message: string): string {
 export function createPrismaTranscodeJobStore(): TranscodeJobStore {
   const db = getDb<any>();
 
+  // 显式 select：log_tail 是 48KB 的诊断数据，认领 / 收尾路径不需要
+  const JOB_ROW_SELECT = {
+    id: true,
+    mediaId: true,
+    status: true,
+    templateId: true,
+    templateSnapshot: true,
+    keyPlan: true,
+    attempts: true,
+    startedAt: true,
+  } as const;
+
+  async function loadRow(id: string): Promise<TranscodeJobRow | null> {
+    const row = await db.transcodeJob.findUnique({ where: { id }, select: JOB_ROW_SELECT });
+    return row ? toRow(row) : null;
+  }
+
   /**
    * CAS 认领（claim / claimById 共用）：`filter` 为空 = 队列模式（按 createdAt 取最早一条），
    * 带 `id` = invoked 模式定向认领（ADR-0017 修订）。条件更新语义完全一致，
@@ -96,7 +129,8 @@ export function createPrismaTranscodeJobStore(): TranscodeJobStore {
   async function claimWhere(
     filter: Record<string, unknown>,
     { leaseMs, maxAttempts }: { leaseMs: number; maxAttempts: number },
-  ): Promise<TranscodeJobRow | null> {
+  ): Promise<ClaimResult> {
+    const settledJobs: SettledJob[] = [];
     // 取消收尾可能让首轮候选作废，故循环若干轮再判定「队列空」
     for (let round = 0; round < 5; round++) {
       const now = new Date();
@@ -107,15 +141,17 @@ export function createPrismaTranscodeJobStore(): TranscodeJobStore {
         orderBy: { createdAt: "asc" },
         select: { id: true, attempts: true, startedAt: true, cancelRequestedAt: true },
       });
-      if (!candidate) return null;
+      if (!candidate) return { job: null, settled: settledJobs };
 
       // 取消请求只在原 worker 失联（租约过期）后才被这里看到：不再执行，直接收尾为 CANCELLED
       if (candidate.cancelRequestedAt) {
-        const settled = await db.transcodeJob.updateMany({
+        const cancelled = await db.transcodeJob.updateMany({
           where: { ...filter, id: candidate.id, status: { in: ACTIVE_JOB_STATUSES }, ...claimable },
           data: { status: "CANCELLED", leaseUntil: null, finishedAt: now, progress: null, lastError: null },
         });
-        if (settled.count === 1) {
+        if (cancelled.count === 1) {
+          const job = await loadRow(candidate.id);
+          if (job) settledJobs.push({ job, status: "CANCELLED", error: null });
           console.log(`[worker] 任务 ${candidate.id} 的取消请求已生效（原 worker 已失联），置 CANCELLED`);
         }
         continue;
@@ -123,17 +159,22 @@ export function createPrismaTranscodeJobStore(): TranscodeJobStore {
 
       // 超过重试上限：直接判失败，避免死循环重派（ADR-0008 崩溃重派的安全阀）
       if (candidate.attempts >= maxAttempts) {
-        await db.transcodeJob.update({
-          where: { id: candidate.id },
+        const error = `重试次数已达上限（${maxAttempts} 次）：worker 反复崩溃或任务本身不可完成`;
+        const failed = await db.transcodeJob.updateMany({
+          where: { ...filter, id: candidate.id, status: { in: ACTIVE_JOB_STATUSES }, ...claimable },
           data: {
             status: "FAILED",
-            lastError: clampLastError(`重试次数已达上限（${maxAttempts} 次）：worker 反复崩溃或任务本身不可完成`),
+            lastError: clampLastError(error),
             finishedAt: now,
             leaseUntil: null,
           },
         });
-        console.warn(`[worker] 任务 ${candidate.id} 超过重试上限，已置 FAILED`);
-        return null;
+        if (failed.count === 1) {
+          const job = await loadRow(candidate.id);
+          if (job) settledJobs.push({ job, status: "FAILED", error });
+          console.warn(`[worker] 任务 ${candidate.id} 超过重试上限，已置 FAILED`);
+        }
+        return { job: null, settled: settledJobs };
       }
 
       const claimed = await db.transcodeJob.updateMany({
@@ -147,25 +188,11 @@ export function createPrismaTranscodeJobStore(): TranscodeJobStore {
           progress: null,
         },
       });
-      if (claimed.count !== 1) return null; // 竞态：被其它实例抢走
+      if (claimed.count !== 1) return { job: null, settled: settledJobs }; // 竞态：被其它实例抢走
 
-      const row = await db.transcodeJob.findUnique({
-        where: { id: candidate.id },
-        // 显式 select：log_tail 是 48KB 的诊断数据，认领路径不需要
-        select: {
-          id: true,
-          mediaId: true,
-          status: true,
-          templateId: true,
-          templateSnapshot: true,
-          keyPlan: true,
-          attempts: true,
-          startedAt: true,
-        },
-      });
-      return row ? toRow(row) : null;
+      return { job: await loadRow(candidate.id), settled: settledJobs };
     }
-    return null;
+    return { job: null, settled: settledJobs };
   }
 
   return {

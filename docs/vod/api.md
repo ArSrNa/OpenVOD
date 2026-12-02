@@ -89,13 +89,13 @@
 | 端点 | 请求 | 成功响应 | 主要错误 |
 |---|---|---|---|
 | `GET /api/admin/media` | — | `200 {total, items[]}`；条目 = `{id, title\|null, mediaType:"VIDEO"\|"AUDIO", status\|null, posterKey\|null, category\|null, description\|null, tags[], ext, key, size, lastModified?, uploadedAt\|null, assets{proceed,cover,metadata}, products[], subtitleCount, lyricsCount}`（ADR-0023/0024） | `500` |
-| `POST /api/admin/media/upload/init?filename=<name>&title=<可选展示名>` | — | `201 {id, title, ext, key, uploadUrl, expiresAt}`；`uploadUrl` = `original/{id}.{ext}` 的预签名 **PUT**（TTL 6h，不经 CDN）；`mediaType` 按扩展名推断（音频扩展名 → `AUDIO`，ADR-0023） | `400` 缺 `filename` / 无法识别扩展名；`500` 预签名或 DB 失败 |
-| `POST /api/admin/media/upload/complete` | JSON `{id}` | `200 {id, title, ext, key, size, metadata:{status:"pending"}}`；HEAD 确认对象后异步生成元数据（同旧上传端点，best-effort，可手动 `POST /{id}/metadata` 重跑） | `400` 缺 id / id 形状非法；`404` 占位行不存在；`409` 对象未写入（上传中断）；`500` |
-| `POST /api/admin/media/upload/abort` | JSON `{id}` | `200 {aborted: boolean}`；删残留对象与占位行，幂等 | `400` 缺 id；`409` 已产生转码产物（改走 `DELETE /api/admin/media/{id}`）；`500` |
-| `POST /api/admin/media/upload?filename=<name>&title=<可选展示名>` | **原始字节流**（`Content-Type` 任意，流式接收） | `201 {id, title, ext, key, size, metadata}`；**旧流式端点，管理端 2026-11-17 起不再调用（保留兼容）**；上传完毕后异步自动生成元数据（2026-09-30）：响应**立即返回**、`metadata = {status:"pending"}`，探测在响应发送后由后台任务执行（Next `after()`：ffprobe → `metadata/{id}/probe.json` + `media.probe` / `duration_ms`）——best-effort，失败只告警（可手动 `POST /{id}/metadata` 重跑）；管理端以**递增间隔轮询详情**直至 `probe` 就绪（约 30s 上限） | `400` 空体 / 缺 `filename` / 无法识别扩展名；`500` 存储或 DB 失败（自动探测失败**不算**上传失败） |
+| `POST /api/admin/media/upload/init?filename=<name>&title=<可选展示名>` | — | `201 {id, title, type, ext, key, uploadUrl, expiresAt}`；`uploadUrl` = `original/{id}.{ext}` 的预签名 **PUT**（TTL 6h，不经 CDN）；`type` 按扩展名推断（音频扩展名 → `AUDIO`，ADR-0023）；触发 `media.upload.started` | `400` 缺 `filename` / 无法识别扩展名；`500` 预签名或 DB 失败 |
+| `POST /api/admin/media/upload/complete` | JSON `{id}` | `200 {id, title, type, ext, key, size, metadata:{status:"pending"}}`；HEAD 确认对象后异步生成元数据（同旧上传端点，best-effort，可手动 `POST /{id}/metadata` 重跑）；触发 `media.upload.completed` | `400` 缺 id / id 形状非法；`404` 占位行不存在；`409` 对象未写入（上传中断）；`500` |
+| `POST /api/admin/media/upload/abort` | JSON `{id, reason?}` | `200 {aborted: boolean}`；删残留对象与占位行，幂等；`reason` 缺省 / `cancelled` → `media.upload.aborted`，其它原因 → `media.upload.failed`（`OPENVOD_ERROR` = reason） | `400` 缺 id；`409` 已产生转码产物（改走 `DELETE /api/admin/media/{id}`）；`500` |
+| `POST /api/admin/media/upload?filename=<name>&title=<可选展示名>` | **原始字节流**（`Content-Type` 任意，流式接收） | `201 {id, title, type, ext, key, size, metadata}`；**旧流式端点，管理端 2026-11-17 起不再调用（保留兼容）**，**不触发**生命周期 Hook；上传完毕后异步自动生成元数据（2026-09-30）：响应**立即返回**、`metadata = {status:"pending"}`，探测在响应发送后由后台任务执行（Next `after()`：ffprobe → `metadata/{id}/probe.json` + `media.probe` / `duration_ms`）——best-effort，失败只告警（可手动 `POST /{id}/metadata` 重跑）；管理端以**递增间隔轮询详情**直至 `probe` 就绪（约 30s 上限） | `400` 空体 / 缺 `filename` / 无法识别扩展名；`500` 存储或 DB 失败（自动探测失败**不算**上传失败） |
 | `GET /api/admin/media/{id}` | 路径 `id` 为纯数字 | `200` 详情：`{id, title, mediaType, status, ext, size, lastModified, uploadedAt\|null, createdAt, updatedAt, durationMs, posterKey, sourceKey, probe, custom{category,description,tags}, customData, assets{...}, products[], productSettings{visible_template_ids,default_template_id}}`（`mediaType` 见 ADR-0023；`probe` 含音频字段） | `400` ID 形状非法；`404` 媒资不存在 |
 | `PATCH /api/admin/media/{id}` 🆕 | `UpdateMediaRequest`（见下） | `200` 按传入字段增量返回：`{id, title?, custom?, customData?, customDataKey?, customDataWritten?}` | `400` 校验失败 / 至少一字段；`404` 媒资未入库或分类不存在；`500` |
-| `DELETE /api/admin/media/{id}` | — | `200 {removed: boolean}` | `400` ID 形状非法；`500` |
+| `DELETE /api/admin/media/{id}` | — | `200 {removed: boolean}`；删除成功后触发 `media.deleted` | `400` ID 形状非法；`500` |
 | `GET /api/admin/media/{id}/original` | — | `302` → 对象存储预签名 GET（TTL 600s，可经 `STORAGE_CDN_BASE_URL`）；响应 `no-store` | `404` 原始文件不存在 |
 | `GET /api/admin/media/{id}/cover` | — | `302` → 预签名 GET（600s）；`no-store` | `404` 未设置封面 |
 | `POST /api/admin/media/{id}/cover?filename=<name>` | **原始图片字节流**（jpg/png/webp/gif/avif） | `201 {key}` | `400` 空体 / 缺 filename / 非图片；`404` 媒资未入库；`500` |
@@ -367,6 +367,36 @@ storage_custom_signer`——CDN 加速与资产 URL 签名方式（ADR-0019）�
 better_auth_secret`）、`worker`（`worker_poll_interval_ms, worker_lease_ms, worker_max_attempts, media_id_length`）。
 敏感值经 MK 封装后入库；写入审计 `settings.update`（secret 值标记 `[redacted]`）。
 
+### 1.9 生命周期 Hook（ADR-0027）
+
+| 端点 | 请求 | 成功响应 | 主要错误 |
+|---|---|---|---|
+| `GET /api/admin/hooks` | — | `200 {total, can_run_as_root, items[]}`；条目 = `HookDTO` + `latest_delivery`（摘要或 `null`） | `500` |
+| `POST /api/admin/hooks` | `CreateHookRequest` | `201 {item}`；审计 `hook.create`（不含脚本正文） | `400` 校验失败 / 跨模块事件 / 脚本超 64 KiB；`500` |
+| `GET /api/admin/hooks/{id}` | — | `200 {item}` | `404` |
+| `PATCH /api/admin/hooks/{id}` | `UpdateHookRequest`（字段缺省 = 不修改，含 `enabled`） | `200 {item}`；审计 `hook.update` | `400` / `404` |
+| `DELETE /api/admin/hooks/{id}` | — | `200 {id}`；交付历史保留（`hook_id` 置空） | `404` |
+| `POST /api/admin/hooks/{id}/test` | `{event}`（必须是该 Hook 已订阅的事件） | `200 {item}`；`HookDeliveryDetail`，`is_test=true` | `400` 未订阅 / 未知事件；`404`；`409` |
+| `GET /api/admin/hook-deliveries?hook_id=&event=&status=&is_test=&limit=` | 查询参数均可选；`limit` 默认 100、上限 200 | `200 {total, items[]}`；读取前把超过 5 分钟的 `PENDING` / `RUNNING` 标记为 `FAILED`（`error=stale`） | `400` 未知事件 / 状态；`500` |
+| `GET /api/admin/hook-deliveries/{id}` | — | `200 {item}`；含 `payload` / `stdout` / `stderr` | `404` |
+| `POST /api/admin/hook-deliveries/{id}/retry` | — | `200 {item}`；复制原 payload、使用 Hook 当前脚本与运行时，`attempt` 递增 | `404`；`409` Hook 已删除 / 停用 |
+| `DELETE /api/admin/hook-deliveries` | — | `200 {deleted}`；删除超过 30 天的记录 | `500` |
+
+`CreateHookRequest` 字段：
+
+| 字段 | 类型 / 约束 | 说明 |
+|---|---|---|
+| `name` | string，trim 后 1..100 | 列表展示名 |
+| `events` | `HookEventName[]`，1..9，不可重复，必须同模块 | 转码事件在 worker 执行，媒资事件在 admin 执行 |
+| `script` | string，非空，UTF-8 ≤ 64 KiB | 脚本原文；保存不执行 |
+| `runtime` | `"BASH"`（默认）\| `"BUN"` | BASH 用 `bash` 跑 `.sh`；BUN 用 Bun 跑 Node.js / TypeScript（`.ts`） |
+| `run_as` | `"CURRENT"`（默认）\| `"ROOT"` | root 仅执行进程为 root 时可用 |
+| `timeout_ms` | int，1000..60000，默认 10000 | 超时杀整个进程组 |
+| `sort_order` | int，0..9999，默认 0 | 同一事件按此串行 |
+| `enabled` | boolean，默认 true | 关闭后事件不再匹配 |
+
+`HookDeliveryDetail` = 摘要字段 + `payload`（JSON）/ `stdout` / `stderr`；摘要含 `run_as` 与实际 `runtime` 快照；状态 `PENDING` / `RUNNING` / `SUCCESS` / `FAILED` / `TIMEOUT`。事件名、变量与 payload 契约见 spec.md §12.3。
+
 ---
 
 ## 2. 分发端 API（Data Plane）
@@ -581,13 +611,14 @@ ffprobe "$MF" && ffmpeg -i "$MF" -c copy /tmp/out.mp4     # 真播放器视角�
 
 ### 3.2 审计动作名
 
-`media.upload` · `media.rename` · `media.metadata_update` 🆕 · `media.metadata_generate` · `media.delete` ·
+`media.upload` · `media.upload_abort` · `media.rename` · `media.metadata_update` 🆕 · `media.metadata_generate` · `media.delete` ·
 `media.cover_upload` · `media.transcode_submit` · `media.product_delete` ·
 `subtitle.create` · `subtitle.update` · `subtitle.delete` ·
 `lyrics.create` · `lyrics.update` · `lyrics.replace` · `lyrics.delete` ·
 `category.create` 🆕 · `category.update` 🆕 · `category.delete` 🆕 ·
 `template.create` · `template.update` · `template.delete` ·
 `watermark.create` 🆕 · `watermark.update` 🆕 · `watermark.image_upload` 🆕 · `watermark.delete` 🆕 ·
+`hook.create` 🆕 · `hook.update` 🆕 · `hook.delete` 🆕 · `hook.test` 🆕 · `hook.retry` 🆕 · `hook.cleanup` 🆕 ·
 `key.delete` · `key.rotate_mk` · `transcode.stop` · `transcode.restart` · `transcode.delete` ·
 `user.create` · `user.update` · `user.delete` · `user.password_reset` · `user.revoke_sessions` ·
 `settings.update` · `console.login` · `console.login_failed`

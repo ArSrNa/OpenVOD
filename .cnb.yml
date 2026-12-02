@@ -194,7 +194,7 @@ include:
   runner:
     cpus: 8
   docker:
-    image: docker.cnb.cool/arsrna/media/openvod/dev:latest # 内置 Bun 1.4 / Node 22 / npm
+    image: docker.cnb.cool/arsrna/media/openvod/dev:latest # 内置 Bun 1.4 / Node 25（基础镜像 dev-image/go）
   env:
     # CNB npm 制品库地址（控制台「制品库 → 设置 → 基础设置」复制；须放在 env 下才会注入为环境变量）。
     # 也可改由密钥仓库 env/npm.yml 提供同名变量——同一 job 内 env 优先于 imports。

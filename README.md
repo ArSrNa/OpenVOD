@@ -273,7 +273,7 @@ bun start   # 等价 sh scripts/compose.sh up：docker compose pull + up -d
 
 数据库选择（SQLite / MySQL）、管理员建号、常见报错处理见
 [docs/vod/dev-workflow.md](./docs/vod/dev-workflow.md)；
-工具链要求见 `.ide/Dockerfile`（Bun 1.4 / Go 1.26 / ffmpeg / quicktype / Task）。
+工具链要求见 `.ide/Dockerfile`（Bun 1.4 / Go 1.27 / ffmpeg / quicktype / Task）。
 
 ## 环境变量
 

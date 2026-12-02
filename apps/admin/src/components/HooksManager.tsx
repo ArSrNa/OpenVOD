@@ -8,6 +8,7 @@ import {
   HistoryOutlined,
   PlayCircleOutlined,
   PlusOutlined,
+  QuestionCircleOutlined,
   ReloadOutlined,
 } from "@ant-design/icons";
 import { ProCard } from "@ant-design/pro-components";
@@ -39,6 +40,7 @@ import {
   Table,
   Tabs,
   Tag,
+  Tooltip,
   Typography,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
@@ -735,6 +737,9 @@ export function HooksManager() {
             label={
               <Space>
                 <span>触发脚本</span>
+                <Tooltip title="使用可自定义事件完成后触发的shell脚本">
+                  <QuestionCircleOutlined style={{ color: "inherit", opacity: 0.45, cursor: "help" }} />
+                </Tooltip>
                 <Button type="link" size="small" onClick={openPrompt}>
                   生成 AI 提示词
                 </Button>

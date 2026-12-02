@@ -738,7 +738,7 @@ export function HooksManager() {
               />
             </Form.Item>
             <Form.Item name="timeout_s" label="超时" style={{ width: 120 }}>
-              <InputNumber min={1} max={60} addonAfter="秒" style={{ width: "100%" }} />
+              <InputNumber min={1} max={60} suffix="秒" style={{ width: "100%" }} />
             </Form.Item>
             <Form.Item name="sort_order" label="排序" style={{ width: 100 }}>
               <InputNumber min={0} max={9999} style={{ width: "100%" }} />

@@ -1,9 +1,10 @@
 // /api/admin/media/{id}/lyrics：TTML 歌词轨列表 / 新建（ADR-0024）
 //   GET  轨道列表 + 对象存在性
 //   POST 新建：query label / is_default，请求体为 TTML 原文（原样存储）
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { apiError, apiJson, auditAction, getAdminSession, unauthorized } from "@/lib/api";
 import { createLyrics, lyricsErrorResponse, listLyrics } from "@/lib/lyrics";
+import { dispatchMediaHookEvent } from "@/lib/media-hook-events";
 
 export const dynamic = "force-dynamic";
 type Ctx = { params: Promise<{ id: string }> };
@@ -31,6 +32,18 @@ export async function POST(req: NextRequest, ctx: Ctx): Promise<NextResponse> {
       createdBy: session.user.id,
     });
     await auditAction(req, session, "lyrics.create", id, { track_id: item.id, label: item.label });
+    after(() =>
+      dispatchMediaHookEvent("media.lyrics.changed", id, {
+        lyrics: {
+          action: "created",
+          track_id: item.id,
+          label: item.label,
+          is_default: item.is_default,
+          bytes: item.bytes,
+          content_version: item.content_version,
+        },
+      }).catch((e) => console.error("[hooks] media.lyrics.changed 派发失败:", (e as Error).message)),
+    );
     return apiJson({ item }, 201);
   } catch (e) {
     return lyricsErrorResponse(e);

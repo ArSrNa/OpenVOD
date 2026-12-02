@@ -7,6 +7,7 @@ import {
   InfoCircleOutlined,
   KeyOutlined,
   LogoutOutlined,
+  NotificationOutlined,
   PictureOutlined,
   ReadOutlined,
   SettingOutlined,
@@ -40,6 +41,7 @@ const MODULES = [
   { key: "/users", label: "用户管理", icon: <TeamOutlined /> },
   { key: "/keys", label: "密钥管理", icon: <KeyOutlined /> },
   { key: "/jobs", label: "转码任务", icon: <ThunderboltOutlined /> },
+  { key: "/hooks", label: "事件管理", icon: <NotificationOutlined /> },
   { key: "/settings", label: "系统设置", icon: <SettingOutlined /> },
   { key: "/about", label: "关于", icon: <InfoCircleOutlined /> },
   // 外部链接项（key 为 https URL）：点击新标签打开，不参与路由与占位（见 handleMenuClick）
@@ -87,6 +89,7 @@ const ROUTE_PAGES = new Set([
   "/users",
   "/keys",
   "/jobs",
+  "/hooks",
   "/settings/playback",
   "/settings/storage",
   "/settings/delivery",

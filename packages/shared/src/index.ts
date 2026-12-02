@@ -484,3 +484,73 @@ export const SETTING_TTL_LIMITS = {
   [SETTING_KEYS.storageCdnAuthTtlSec]: { min: 60, max: 7 * 24 * 3600 },
   [SETTING_KEYS.adminSessionTtlSec]: { min: 600, max: 30 * 24 * 3600 },
 } as const;
+
+// ---- 生命周期 Hook（ADR-0027）----
+export const HOOK_MODULES = ["media", "transcode", "user"] as const;
+export type HookModule = (typeof HOOK_MODULES)[number];
+
+export const HOOK_EVENT_NAMES = [
+  "media.upload.started",
+  "media.upload.completed",
+  "media.upload.failed",
+  "media.upload.aborted",
+  "media.updated",
+  "media.metadata.ready",
+  "media.subtitle.changed",
+  "media.lyrics.changed",
+  "media.product_settings.updated",
+  "media.products.deleted",
+  "media.deleted",
+  "transcode.started",
+  "transcode.completed",
+  "transcode.failed",
+  "transcode.cancelled",
+  "user.created",
+  "user.updated",
+  "user.sessions.revoked",
+  "user.deleted",
+] as const;
+export type HookEventName = (typeof HOOK_EVENT_NAMES)[number];
+
+export const HOOK_EVENT_MODULE: Record<HookEventName, HookModule> = {
+  "media.upload.started": "media",
+  "media.upload.completed": "media",
+  "media.upload.failed": "media",
+  "media.upload.aborted": "media",
+  "media.updated": "media",
+  "media.metadata.ready": "media",
+  "media.subtitle.changed": "media",
+  "media.lyrics.changed": "media",
+  "media.product_settings.updated": "media",
+  "media.products.deleted": "media",
+  "media.deleted": "media",
+  "transcode.started": "transcode",
+  "transcode.completed": "transcode",
+  "transcode.failed": "transcode",
+  "transcode.cancelled": "transcode",
+  "user.created": "user",
+  "user.updated": "user",
+  "user.sessions.revoked": "user",
+  "user.deleted": "user",
+};
+
+export const HOOK_RUN_AS = ["CURRENT", "ROOT"] as const;
+export type HookRunAs = (typeof HOOK_RUN_AS)[number];
+
+/** Hook 脚本运行时（ADR-0027）：Bash 默认；BUN 为 Node.js / TypeScript 脚本（Bun 运行时） */
+export const HOOK_RUNTIMES = ["BASH", "BUN"] as const;
+export type HookRuntime = (typeof HOOK_RUNTIMES)[number];
+
+export const HOOK_DELIVERY_STATUSES = ["PENDING", "RUNNING", "SUCCESS", "FAILED", "TIMEOUT"] as const;
+export type HookDeliveryStatus = (typeof HOOK_DELIVERY_STATUSES)[number];
+
+export const HOOK_LIMITS = {
+  scriptBytes: 64 * 1024,
+  payloadBytes: 16 * 1024,
+  outputBytes: 8 * 1024,
+  timeoutMs: 10_000,
+  maxTimeoutMs: 60_000,
+  staleMs: 5 * 60 * 1000,
+  retentionDays: 30,
+  maxConcurrent: 4,
+} as const;

@@ -18,11 +18,14 @@ ENV TZ=Asia/Shanghai
 # fonts-noto-cjk 是文字水印的硬依赖（spec.md §10.6 / ADR-0018）：drawtext 的 fontfile 取
 # /usr/share/fonts/opentype/noto/NotoSans{,Bold}-CJK-Regular.ttc 与 NotoSerifCJK-Regular.ttc
 # （键 → fontfile 映射见 @openvod/transcode WATERMARK_FONT_FILES，枚举见 @openvod/shared）。
+# curl + jq 是生命周期 Hook 的保证命令（ADR-0027 §7）。
 # 换字体需同步改映射与 WATERMARK_FONT_DIR，缺字体会让文字水印任务失败。
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      ffmpeg ca-certificates tzdata procps fonts-noto-cjk \
+      ffmpeg ca-certificates tzdata procps fonts-noto-cjk curl jq \
     && fc-cache -f \
+    && curl --version > /dev/null \
+    && jq --version > /dev/null \
     && rm -rf /var/lib/apt/lists/*
 
 # 字体存在性自检：构建期就暴露「忘装字体」，而不是等到线上转码才失败

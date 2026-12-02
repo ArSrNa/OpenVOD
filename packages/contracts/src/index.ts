@@ -5,6 +5,12 @@
 import { z } from "zod";
 import {
   ERROR_CODES,
+  HOOK_DELIVERY_STATUSES,
+  HOOK_EVENT_MODULE,
+  HOOK_EVENT_NAMES,
+  HOOK_LIMITS,
+  HOOK_RUN_AS,
+  HOOK_RUNTIMES,
   LYRICS_LABEL_MAX,
   MEDIA_CATEGORY_DESCRIPTION_MAX,
   MEDIA_CATEGORY_NAME_MAX,
@@ -1135,6 +1141,112 @@ export const DashboardStatsResponse = z.object({
 });
 
 export type DashboardStats = z.infer<typeof DashboardStatsResponse>;
+
+// ---- 生命周期 Hook（ADR-0027；仅管理端使用，不生成 Go struct） ----
+
+export const HookRunAsSchema = z.enum(HOOK_RUN_AS);
+export const HookRuntimeSchema = z.enum(HOOK_RUNTIMES);
+export const HookEventNameSchema = z.enum(HOOK_EVENT_NAMES);
+export const HookDeliveryStatusSchema = z.enum(HOOK_DELIVERY_STATUSES);
+
+/** 同一 Hook 的触发类型必须属于同一模块（转码事件在 worker、媒资事件在 admin 执行） */
+function eventsShareModule(events: readonly string[]): boolean {
+  const modules = new Set(events.map((event) => HOOK_EVENT_MODULE[event as keyof typeof HOOK_EVENT_MODULE]));
+  return modules.size <= 1;
+}
+
+/** Hook 字段基对象（无默认值；create 附加默认值，update 取 partial —— 避免 PATCH 误重置未传字段） */
+const HookInputBase = z.object({
+  name: z.string().trim().min(1, "事件名不能为空").max(100, "事件名最多 100 个字符"),
+  events: z
+    .array(HookEventNameSchema)
+    .min(1, "至少选择一个触发类型")
+    .max(HOOK_EVENT_NAMES.length)
+    .refine((events) => new Set(events).size === events.length, { message: "触发类型不能重复" }),
+  script: z
+    .string()
+    .min(1, "脚本不能为空")
+    .refine((value) => new TextEncoder().encode(value).length <= HOOK_LIMITS.scriptBytes, {
+      message: `脚本不能超过 ${Math.floor(HOOK_LIMITS.scriptBytes / 1024)} KiB`,
+    }),
+  run_as: HookRunAsSchema,
+  runtime: HookRuntimeSchema,
+  timeout_ms: z
+    .number()
+    .int()
+    .min(1_000, "超时不能小于 1 秒")
+    .max(HOOK_LIMITS.maxTimeoutMs, `超时不能超过 ${HOOK_LIMITS.maxTimeoutMs / 1000} 秒`),
+  sort_order: z.number().int().min(0).max(9_999),
+  enabled: z.boolean(),
+});
+
+export const CreateHookRequest = HookInputBase.extend({
+  run_as: HookRunAsSchema.default("CURRENT"),
+  runtime: HookRuntimeSchema.default("BASH"),
+  timeout_ms: HookInputBase.shape.timeout_ms.default(HOOK_LIMITS.timeoutMs),
+  sort_order: HookInputBase.shape.sort_order.default(0),
+  enabled: z.boolean().default(true),
+}).refine((v) => eventsShareModule(v.events), {
+  message: "一个事件只能绑定同一模块的触发类型（转码事件 / 媒资事件）",
+  path: ["events"],
+});
+
+/** PATCH 语义：字段缺省 = 不修改 */
+export const UpdateHookRequest = HookInputBase.partial()
+  .refine((v) => Object.keys(v).length > 0, { message: "没有需要更新的字段" })
+  .refine((v) => v.events === undefined || eventsShareModule(v.events), {
+    message: "一个事件只能绑定同一模块的触发类型（转码事件 / 媒资事件）",
+    path: ["events"],
+  });
+
+export const HookTestRequest = z.object({
+  event: HookEventNameSchema,
+});
+
+export const HookDTO = z.object({
+  id: z.string(),
+  name: z.string(),
+  script: z.string(),
+  run_as: HookRunAsSchema,
+  runtime: HookRuntimeSchema,
+  timeout_ms: z.number().int(),
+  sort_order: z.number().int(),
+  enabled: z.boolean(),
+  events: z.array(HookEventNameSchema),
+  created_by: z.string().nullable(),
+  created_at: z.string(),
+  updated_at: z.string(),
+});
+
+export const HookDeliverySummaryDTO = z.object({
+  id: z.string(),
+  hook_id: z.string().nullable(),
+  hook_name: z.string(),
+  event: z.string(),
+  event_id: z.string(),
+  dedupe_key: z.string().nullable(),
+  status: HookDeliveryStatusSchema,
+  run_as: HookRunAsSchema,
+  runtime: HookRuntimeSchema,
+  is_test: z.boolean(),
+  exit_code: z.number().int().nullable(),
+  error: z.string().nullable(),
+  duration_ms: z.number().int().nullable(),
+  attempt: z.number().int(),
+  created_at: z.string(),
+  started_at: z.string().nullable(),
+  finished_at: z.string().nullable(),
+});
+
+export const HookDeliveryDTO = HookDeliverySummaryDTO.extend({
+  payload: z.unknown(),
+  stdout: z.string().nullable(),
+  stderr: z.string().nullable(),
+});
+
+export type HookDTOValue = z.infer<typeof HookDTO>;
+export type HookDeliverySummary = z.infer<typeof HookDeliverySummaryDTO>;
+export type HookDeliveryDetail = z.infer<typeof HookDeliveryDTO>;
 
 // 管理端 / Worker 直接复用同一份 zod 实例做请求校验（避免各包重复声明 zod 依赖）
 export { z } from "zod";

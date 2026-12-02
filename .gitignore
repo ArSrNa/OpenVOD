@@ -20,6 +20,8 @@ tmp/
 
 # prisma 生成物（按方言生成，不入库）
 packages/db/generated/
+# Monaco 静态文件（scripts/copy-monaco.ts 生成，不入库）
+apps/admin/public/monaco/
 # 开发库
 packages/db/prisma/*.db
 packages/db/prisma/*.db-journal

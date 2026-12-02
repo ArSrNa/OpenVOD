@@ -9,6 +9,8 @@ export interface MediaRow {
   title: string;
   status: MediaStatusName;
   sourceKey: string | null;
+  /** 生命周期 Hook 的 media.type（ADR-0027） */
+  mediaType: string | null;
 }
 
 export interface MediaStore {
@@ -25,7 +27,7 @@ export function createPrismaMediaStore(): MediaStore {
     async get(id) {
       const row = await db.media.findUnique({
         where: { id },
-        select: { id: true, title: true, status: true, sourceKey: true },
+        select: { id: true, title: true, status: true, sourceKey: true, mediaType: true },
       });
       return row ? { ...row, status: row.status as MediaStatusName } : null;
     },

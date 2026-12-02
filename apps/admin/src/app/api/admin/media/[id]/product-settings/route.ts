@@ -3,10 +3,11 @@
 //         只改变分发端 play 的 templates[] 与未指定 template_id 时的自动选择，
 //         **不删除存储对象、不改变产物可访问性**（显式 template_id 仍可播放）。
 //   详情读取见 GET /api/admin/media/{id}（products[].isVisible / isDefault + productSettings）。
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { UpdateMediaProductSettingsRequest, z } from "@openvod/contracts";
 import { apiError, apiJson, auditAction, getAdminSession, unauthorized } from "@/lib/api";
 import { mediaErrorResponse, updateMediaProductSettings } from "@/lib/media";
+import { dispatchMediaHookEvent } from "@/lib/media-hook-events";
 
 export const dynamic = "force-dynamic";
 
@@ -34,6 +35,16 @@ export async function PATCH(req: NextRequest, ctx: Ctx): Promise<NextResponse> {
       visible_template_ids: settings.visible_template_ids,
       default_template_id: settings.default_template_id,
     });
+    after(() =>
+      dispatchMediaHookEvent("media.product_settings.updated", id, {
+        productSettings: {
+          visible_template_ids: settings.visible_template_ids,
+          default_template_id: settings.default_template_id,
+        },
+      }).catch((e) =>
+        console.error("[hooks] media.product_settings.updated 派发失败:", (e as Error).message),
+      ),
+    );
     return apiJson({ productSettings: settings });
   } catch (e) {
     return mediaErrorResponse(e);

@@ -9,8 +9,10 @@
 //                                 分发端列表排序回退，不进入元数据投影 / 下发）
 //   DELETE 删除：存储四分区该 id 全部对象 + DB 行 + 该媒资密钥行（范围注记见 spec.md §2）
 // POST [id]/transcode、[id]/subtitles、[id]/metadata 未实现 → 由 /api/admin/[...path] 返回 501。
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { UpdateMediaRequest, z } from "@openvod/contracts";
+import { buildUploadPayload } from "@openvod/hooks/events";
+import { dispatchHookEvent } from "@openvod/hooks/runner";
 import { apiError, apiJson, auditAction, getAdminSession, unauthorized } from "@/lib/api";
 import {
   deleteMedia,
@@ -20,6 +22,7 @@ import {
   updateMediaMetadata,
   updateMediaUploadedAt,
 } from "@/lib/media";
+import { dispatchMediaHookEvent } from "@/lib/media-hook-events";
 
 export const dynamic = "force-dynamic";
 
@@ -51,6 +54,12 @@ export async function PATCH(req: NextRequest, ctx: Ctx): Promise<NextResponse> {
     const parsed = UpdateMediaRequest.safeParse(await req.json().catch(() => null));
     if (!parsed.success) return apiError("bad_request", firstIssue(parsed.error), 400);
     const input = parsed.data;
+    const changes: string[] = [];
+    if (input.title !== undefined) changes.push("title");
+    if (input.uploaded_at !== undefined) changes.push("uploaded_at");
+    if (input.description !== undefined) changes.push("description");
+    if (input.tags !== undefined) changes.push("tags");
+    if (input.category_id !== undefined) changes.push("category_id");
 
     const result: Record<string, unknown> = { id };
     if (input.title !== undefined) {
@@ -90,6 +99,13 @@ export async function PATCH(req: NextRequest, ctx: Ctx): Promise<NextResponse> {
       result.customDataKey = updated.customObjectKey;
       result.customDataWritten = updated.customObjectWritten;
     }
+    if (changes.length) {
+      after(() =>
+        dispatchMediaHookEvent("media.updated", id, { changes }).catch((e) =>
+          console.error("[hooks] media.updated 派发失败:", (e as Error).message),
+        ),
+      );
+    }
     return apiJson(result);
   } catch (e) {
     return mediaErrorResponse(e);
@@ -106,7 +122,23 @@ export async function DELETE(req: NextRequest, ctx: Ctx): Promise<NextResponse> 
       removed: result.removed,
       key_removed: result.key_removed,
     });
-    return apiJson(result);
+    if (result.removed && result.media) {
+      const snapshot = result.media;
+      after(() =>
+        dispatchHookEvent(
+          "media.deleted",
+          buildUploadPayload({
+            event: "media.deleted",
+            mediaId: snapshot.id,
+            title: snapshot.title,
+            mediaType: snapshot.type,
+            sourceKey: snapshot.sourceKey,
+          }),
+        ).catch((e) => console.error("[hooks] media.deleted 派发失败:", (e as Error).message)),
+      );
+    }
+    // 响应体保持原契约 { removed, key_removed }
+    return apiJson({ removed: result.removed, key_removed: result.key_removed });
   } catch (e) {
     return mediaErrorResponse(e);
   }

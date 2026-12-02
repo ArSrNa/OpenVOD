@@ -492,3 +492,95 @@ model SystemSetting {
 
   @@map("system_settings")
 }
+
+/// 生命周期 Hook 的执行身份（ADR-0027）
+enum HookRunAs {
+  CURRENT
+  ROOT
+}
+
+/// 生命周期 Hook 的脚本运行时（ADR-0027）：Bash 默认，BUN 为 Node.js / TypeScript
+enum HookRuntime {
+  BASH
+  BUN
+}
+
+/// 生命周期 Hook 的交付状态（ADR-0027）
+enum HookDeliveryStatus {
+  PENDING
+  RUNNING
+  SUCCESS
+  FAILED
+  TIMEOUT
+}
+
+/// 自定义脚本配置（ADR-0027）
+model Hook {
+  id         String      @id @default(cuid())
+  name       String
+  /// 脚本原文，上限 64 KiB；MySQL 列 MEDIUMTEXT
+  script     String
+  runtime    HookRuntime @default(BASH)
+  runAs      HookRunAs   @default(CURRENT) @map("run_as")
+  timeoutMs  Int         @default(10000) @map("timeout_ms")
+  sortOrder  Int         @default(0) @map("sort_order")
+  enabled    Boolean     @default(true)
+  createdBy  String?     @map("created_by")
+  createdAt  DateTime    @default(now()) @map("created_at")
+  updatedAt  DateTime    @updatedAt @map("updated_at")
+
+  triggers   HookTrigger[]
+  deliveries HookDelivery[]
+
+  @@index([enabled, sortOrder])
+  @@map("hooks")
+}
+
+/// Hook 订阅的事件；同一 Hook 的事件必须属于同一模块（ADR-0027）
+model HookTrigger {
+  id     String @id @default(cuid())
+  hookId String @map("hook_id")
+  event  String
+
+  hook Hook @relation(fields: [hookId], references: [id], onDelete: Cascade)
+
+  @@unique([hookId, event])
+  @@index([event])
+  @@map("hook_triggers")
+}
+
+/// 每次「事件 × Hook × 尝试」的交付记录（ADR-0027）
+model HookDelivery {
+  id         String             @id @default(cuid())
+  hookId     String?            @map("hook_id")
+  /// Hook 删除后保留名字，交付历史仍可读
+  hookName   String             @map("hook_name")
+  event      String
+  eventId    String             @map("event_id")
+  dedupeKey  String?            @map("dedupe_key")
+  status     HookDeliveryStatus @default(PENDING)
+  payload    Json
+  runAs      HookRunAs          @map("run_as")
+  /// 本次实际使用的脚本运行时快照
+  runtime    HookRuntime        @default(BASH)
+  isTest     Boolean            @default(false) @map("is_test")
+  exitCode   Int?               @map("exit_code")
+  /// MySQL 列 MEDIUMTEXT
+  stdout     String?
+  /// MySQL 列 MEDIUMTEXT
+  stderr     String?
+  error      String?
+  durationMs Int?               @map("duration_ms")
+  attempt    Int                @default(1)
+  createdAt  DateTime           @default(now()) @map("created_at")
+  startedAt  DateTime?          @map("started_at")
+  finishedAt DateTime?          @map("finished_at")
+
+  hook Hook? @relation(fields: [hookId], references: [id], onDelete: SetNull)
+
+  @@index([event, createdAt])
+  @@index([status, createdAt])
+  @@index([hookId, createdAt])
+  @@index([eventId])
+  @@map("hook_deliveries")
+}

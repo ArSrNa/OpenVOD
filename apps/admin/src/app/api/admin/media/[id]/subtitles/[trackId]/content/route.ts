@@ -5,9 +5,10 @@
 //        → 同一校验 → 就地覆盖同一对象（trackId 与存储键不变）→ 更新 bytes / updated_at
 //        → 审计 subtitle.update。
 // 分发端字幕响应 no-store，故编辑后播放端下一次请求即取到新文本（spec.md §7.2/§7.5）。
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { SUBTITLE_CONTENT_TYPE } from "@openvod/shared";
 import { apiError, apiJson, auditAction, getAdminSession, unauthorized } from "@/lib/api";
+import { dispatchMediaHookEvent } from "@/lib/media-hook-events";
 import {
   defaultSubtitleDeps,
   readSubtitleContent,
@@ -58,6 +59,19 @@ export async function PUT(req: NextRequest, ctx: Ctx): Promise<NextResponse> {
       bytes: item.bytes,
       content_replaced: true,
     });
+    after(() =>
+      dispatchMediaHookEvent("media.subtitle.changed", id, {
+        subtitle: {
+          action: "content_replaced",
+          track_id: item.id,
+          lang: item.lang,
+          label: item.label,
+          is_default: item.is_default,
+          bytes: item.bytes,
+          content_version: item.content_version,
+        },
+      }).catch((e) => console.error("[hooks] media.subtitle.changed 派发失败:", (e as Error).message)),
+    );
     return apiJson({ item });
   } catch (e) {
     return subtitleErrorResponse(e);

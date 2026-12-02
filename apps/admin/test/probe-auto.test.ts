@@ -16,12 +16,14 @@ function fakeResult(durationMs: number | null): GenerateMetadataResult {
 }
 
 describe("runAutoMetadata", () => {
-  it("探测成功：透传 probeKey 与摘要时长", async () => {
-    const out = await runAutoMetadata(MEDIA_ID, { generate: async () => fakeResult(12345) });
+  it("探测成功：透传 probeKey、摘要与时长", async () => {
+    const result = fakeResult(12345);
+    const out = await runAutoMetadata(MEDIA_ID, { generate: async () => result });
     expect(out).toEqual({
       generated: true,
       probeKey: `metadata/${MEDIA_ID}/probe.json`,
       durationMs: 12345,
+      summary: result.summary,
       error: null,
     });
   });

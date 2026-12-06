@@ -285,6 +285,8 @@ model MediaCategory {
   /// 同一类型下、同一上级的分类名唯一（顶级 parent_id 为 NULL，MySQL / SQLite 均视 NULL 互不相等，
   /// 故顶级重名由应用层校验兜底）。kind 进唯一键 = 两个类型下可各有「音乐」，ADR-0025
   @@unique([kind, parentId, name])
+  /// 外键 parent_id 所需：MySQL 要求 FK 列是最左前缀，复合 (kind, parent_id) 不能顶替
+  @@index([parentId])
   @@index([kind, parentId])
   @@map("media_categories")
 }

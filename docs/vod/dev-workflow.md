@@ -129,7 +129,7 @@ task db:migrate           # prisma migrate deploy：应用 prisma/migrations/ �
 task db:parity            # 校验两份 schema 的 enum/model 段逐字一致（CI 门禁）
 ```
 
-**要给一个空库首次建表**：`prisma migrate dev` 会创建影子库（shadow database），
+**要给一个空库首次建表**：admin 启动时会自动执行（ADR-0028，`/setup` 页展示日志），下面的手工流程仅在自动初始化失败、或需要在启动前预先把库建好时使用。`prisma migrate dev` 会创建影子库（shadow database），
 TDSQL-C / 云数据库上的业务账号通常没有 `CREATE DATABASE` 权限，会报 `P3014`。
 此时用 Prisma 官方 baseline 流程（一次性，之后 `task db:migrate` 正常增量应用）：
 

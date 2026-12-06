@@ -160,6 +160,8 @@ CNB 云原生开发环境实测要点（2026-09-22）：
   （ADR-0006 §4.2）。多实例横向扩展属演进项。
 - **worker 禁止上任何函数**（P0，ADR-0003/0008）：镜像体积、执行时长、可写层三重撞墙。
 - 两进程共享一库一桶；**迁移只能由 `packages/db` 执行**，且必须 expand-contract 向后兼容（ADR-0011 约束 1）。
+  空库首次启动由 admin 自动建表（ADR-0028：MySQL `migrate deploy` / SQLite `db push`，日志在 `/setup` 页可见）；
+  自动初始化失败（账号无 DDL 权限等）时，仍需进容器手工执行 `packages/db` 的迁移命令。
 - admin 需要 `DATABASE_URL` / `DB_PROVIDER` / `BETTER_AUTH_SECRET` 等（env 域 `shared` + `admin`）；
   worker 需要 `DATABASE_URL` / `MASTER_KEYS` / `STORAGE_*`（env 域 `shared` + `worker`）。域划分见 spec.md 附录。
 - player 需要 `DELIVERY_BASE_URL`（容器内可达）+ 预览账号（`PLAYER_PREVIEW_*` / 回退 `DELIVERY_PREVIEW_*`）；

@@ -7,6 +7,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@openvod/db";
 import { apiJson, apiError } from "@/lib/api";
 import { getAuth } from "@/lib/auth";
+import { ensureDatabaseReady, probeDatabase } from "@/lib/database-bootstrap";
 import { bootstrapFirstRunPlayback } from "@/lib/first-run-playback";
 import {
   completeSetup,
@@ -22,6 +23,22 @@ export const dynamic = "force-dynamic";
 
 export async function GET(): Promise<NextResponse> {
   try {
+    // 空库时 system_settings 不存在：先报“数据库未初始化”而不是 500，向导据此进入建表步骤。
+    const probe = await probeDatabase();
+    if (!probe.ready) {
+      const mk = getMasterKeysDiagnostic();
+      return apiJson({
+        setup_completed: false,
+        database_initialized: false,
+        database_state: probe.kind,
+        database_message: probe.message,
+        master_keys_ok: mk.ok,
+        master_keys_error: mk.error,
+        master_keys_hint: mk.hint,
+        master_keys_versions: mk.versions,
+        storage_configured: false,
+      });
+    }
     if (await isSetupCompleted()) {
       return apiError("forbidden", "系统已完成初始化", 403);
     }
@@ -31,6 +48,7 @@ export async function GET(): Promise<NextResponse> {
     const mk = getMasterKeysDiagnostic();
     return apiJson({
       setup_completed: false,
+      database_initialized: true,
       master_keys_ok: mk.ok,
       master_keys_error: mk.error,
       master_keys_hint: mk.hint,
@@ -44,6 +62,11 @@ export async function GET(): Promise<NextResponse> {
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
   try {
+    // 空库兜底：直接提交向导也先建表，避免只有页面触发过初始化才可用。
+    const ready = await ensureDatabaseReady();
+    if (!ready.ok) {
+      return apiError("internal", `数据库未就绪：${ready.message}`, 500);
+    }
     const body = (await req.json().catch(() => null)) as Partial<SetupPayload> | null;
     if (!body) return apiError("bad_request", "请求体必须是 JSON", 400);
     if (!body.s3_endpoint || !body.s3_bucket || !body.s3_access_key_id || !body.s3_secret_access_key) {

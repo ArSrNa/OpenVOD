@@ -27,7 +27,7 @@ DEMO：https://live.arsrna.cn/vod?id=48063902
 
 1.3.0版本开始，新增了音频功能，可以开始制作你的音乐站了！与视频类似，音频媒资允许统一管理，然后统一分发，也加入了HLS加密功能，让音频也有私有化HLS加密。加入了特色ttml歌词管理，可以实现Apple Music歌词的效果，你可以上传自己的ttml歌词，或者参考 https://music-2025.arsrna.cn 动画效果。
 
-我们也提供了基础歌词库：https://cnb.cool/arsrna/lyrics-db，以及API：https://api-gz.arsrna.cn/release/lyric-db?type=ttml&find=["ncmMusicId","2726658009"]，可参考使用。
+我们也提供了基础歌词库：[https://cnb.cool/arsrna/lyrics-db](https://cnb.cool/arsrna/lyrics-db)，以及API文档，可参考使用。
 
 ![](images/lyrics-preview.png)
 
@@ -79,6 +79,8 @@ sh scripts/compose.sh up      # 与 admin / worker 一起拉起，播放端 http
 Readme里内容和展现方式有限，最新和最详细的文档，请查询我们的文档库：https://arsrna-it.feishu.cn/drive/folder/TY3lf4NNIlhgXKd6t2acnItMnAg?from=from_copylink
 
 - [OpenVOD-接入指南](https://arsrna-it.feishu.cn/docx/QcxCdkqCvoPo4hx1OMvcf7yUnjf)
+- [OpenVOD-使用指南](https://arsrna-it.feishu.cn/docx/AkiHdYKRuonHNPxek6Ec8aponac)
+- [OpenVOD-CDN指南](https://arsrna-it.feishu.cn/docx/KNVrdnZNboNcsaxQNO9c8i89nRf)
 
 # 开始
 由于篇幅有限，详细接入文档请参考[OpenVOD-接入指南](https://arsrna-it.feishu.cn/docx/QcxCdkqCvoPo4hx1OMvcf7yUnjf)

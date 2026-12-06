@@ -5,15 +5,8 @@ description: 获取 TAPD 资源（需求/缺陷/任务/迭代），支持从 TAP
 
 # 获取 TAPD 资源
 
-从用户提供的 TAPD 链接中提取参数，调用 API 获取资源数据。
-
-## 1. 解析链接
-
-格式：`https://www.tapd.cn/tapd_fe/{workspace_id}/{type}/detail/{id}`
-
-- `type`: story / bug / task / iteration
-
-## 2. 请求
+从用户提供的 TAPD 链接（`https://www.tapd.cn/tapd_fe/{workspace_id}/{type}/detail/{id}`，
+`type` 为 story / bug / task / iteration）中提取参数，调用 API 获取资源数据：
 
 ```bash
 curl -s "$CNB_API_ENDPOINT/tapd/reference/{workspace_id}/{type}/{id}" \
@@ -21,13 +14,13 @@ curl -s "$CNB_API_ENDPOINT/tapd/reference/{workspace_id}/{type}/{id}" \
   -H "Authorization: Bearer $CNB_TOKEN"
 ```
 
+`CNB_API_ENDPOINT`、`CNB_TOKEN` 是平台注入的内置变量，直接用，不要手写域名或另取 token。
 多个链接时逐个请求，汇总后统一展示。
 
-## 3. 响应处理
+按响应结果分流，错误**按码提示**用户（堆栈留在本地）：
 
 - HTTP 2xx 且 `data` 非空 → 返回 `data` 内容
 - HTTP 2xx 但 `data` 为 `[]` → 提示"未找到该资源，请检查资源 ID"
-- HTTP >= 300 → 按 `errcode` 提示用户（返回 `status` 和 `trace`）：
 
 | errcode | 提示 |
 |---------|------|
@@ -39,4 +32,5 @@ curl -s "$CNB_API_ENDPOINT/tapd/reference/{workspace_id}/{type}/{id}" \
 | `403` / `404` | 无权限或资源不存在 |
 | 其他 | 请求失败，请重试或联系管理员并提供 trace |
 
-注意：不要向用户暴露错误堆栈等内部细节。
+HTTP 非 2xx 以状态码为准，errcode 是业务码；
+二者同时存在时优先展示 errcode 对应提示，并附 trace。

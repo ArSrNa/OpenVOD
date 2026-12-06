@@ -1,6 +1,6 @@
 ---
 name: cnb-api
-description: CNB 平台交互命令，支持代码仓库、Issue、PR、CI、制品库读写等操作。
+description: CNB 平台交互命令，支持代码仓库、Issue、PR、CI、制品库读写，以及获取 Issue/PR 的评论、图片、附件。
 ---
 
 # cnb-api
@@ -38,21 +38,41 @@ pulls:
 - `cnb pulls get-files --file-path 附件路径` — 获取 PR 附件
 
 skills:
-- `cnb skills list --json -g -p -a agent` — 列出本地 skills
+- `cnb skills list -p -a codebuddy --json` — 列出本地 skills
 
-注意事项：
+## 使用约定
 
-- **参数自动识别**：Issue/PR 编号自动从环境变量识别，无需额外传递。
-- **默认仅需摘要**：默认精简输出，加 `--verbose` 输出完整数据。
-- **多行文本传参**：bash 参数为多行文本时用单引号，降低命令注入风险。
-- **适用范围**：快捷命令仅限当前仓库的当前 Issue/PR，跨仓库或跨编号请参考 `更多 API`。
-- **提及与召唤**：评论中直接 @npc 会召唤 npc；仅提及不召唤时，用反引号包裹 `@npc`。
+- **默认摘要省流**：默认精简输出，加 `--verbose` 输出完整数据。
+- **多行用单引号**：bash 参数为多行文本时用单引号。
+
+## issue/pr 访问说明
+
+编号同 `--repo` 一样默认从环境变量识别，无需传递；用 `--repo <组织/仓库>`、`--number <编号>` 可覆盖。
+
+例如：
+
+- `cnb issues get --number 66`
+- `cnb pulls get --repo x/y --number 99`
+
+## 图片与附件解析
+
+正文里图片、附件的下载地址形如：
+
+- 图片 `.../-/imgs/<issues|pulls>/<数字 ID>/<key>/<文件名>`
+- 附件 `.../-/files/<issues|pulls>/<数字 ID>/<key>/<文件名>`
+
+`图片路径/附件路径`=`<issues|pulls>/<数字 ID>/<key>/<文件名>`，即 `参数` 取 `<issues|pulls>/` 开头的**完整尾段**。
 
 ## 常用链接
 
 生成链接时遵循以下结构：
+
 - Issue: `<host>/<slug>/-/issues/<number>`
 - PR: `<host>/<slug>/-/pulls/<number>`
+
+## 正文中引用跨仓库 Issue / PR
+
+- 统一写 `<slug>#<number>` 或完整链接（格式见上）。
 
 ## 更多 API
 

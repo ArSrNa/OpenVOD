@@ -1,173 +1,209 @@
 {
-  "version": 2,
   "skills": {
     "antd": {
-      "source": "ant-design/ant-design-cli",
-      "sourceType": "github",
+      "computedHash": "5a3feb6a3530550e759edacf9e89dfc1f05a3b39c5125afeae5dad829dad66b6",
       "skillPath": "skills/antd/SKILL.md",
-      "computedHash": "5a3feb6a3530550e759edacf9e89dfc1f05a3b39c5125afeae5dad829dad66b6"
+      "source": "ant-design/ant-design-cli",
+      "sourceType": "github"
     },
     "better-auth-best-practices": {
-      "source": "better-auth/skills",
-      "sourceType": "github",
+      "computedHash": "2773c3687f2cf96d659049ebf2d8c86058a33541b09360712df0dc6b1404c403",
       "skillPath": "better-auth/best-practices/SKILL.md",
-      "computedHash": "2773c3687f2cf96d659049ebf2d8c86058a33541b09360712df0dc6b1404c403"
+      "source": "better-auth/skills",
+      "sourceType": "github"
     },
     "better-auth-security-best-practices": {
-      "source": "better-auth/skills",
-      "sourceType": "github",
+      "computedHash": "36e9710eaa13c61c00bec00a4902fdc6ed829e6de13127238ae57494e93c1d9d",
       "skillPath": "security/SKILL.md",
-      "computedHash": "36e9710eaa13c61c00bec00a4902fdc6ed829e6de13127238ae57494e93c1d9d"
+      "source": "better-auth/skills",
+      "sourceType": "github"
     },
     "cnb-api": {
-      "source": "https://cnb.cool/cnb/skills/cnb-skill.git",
-      "sourceUrl": "https://cnb.cool/cnb/skills/cnb-skill.git",
-      "sourceType": "git",
+      "commit": "93927c36cba4074b0a2d752f7bd1698232b274bb",
+      "computedHash": "a6b727b3a34eee22c21b7c01c98c39a51e1f3639cae657f753eaa0ab5136b609",
+      "installMode": "copy",
       "skillPath": "skills/cnb-api/SKILL.md",
-      "computedHash": "3599b1ac924bfdd19edfae81b6822d029f12d25d03c27e83d2e3fa0d0f036a99"
+      "source": "https://cnb.cool/cnb/skills/cnb-skill.git",
+      "sourceType": "git",
+      "sourceUrl": "https://cnb.cool/cnb/skills/cnb-skill.git"
     },
     "cnb-code-commit": {
-      "source": "https://cnb.cool/cnb/skills/cnb-skill.git",
-      "sourceUrl": "https://cnb.cool/cnb/skills/cnb-skill.git",
-      "sourceType": "git",
+      "commit": "93927c36cba4074b0a2d752f7bd1698232b274bb",
+      "computedHash": "19e6bfdbbd5e7606e369e97e72675f3de95a470b4b4afc05127d943c74a9302b",
+      "installMode": "copy",
       "skillPath": "skills/cnb-code-commit/SKILL.md",
-      "computedHash": "8e4954c592b042d39ff645ff2a0be49ea9e38effded2d33efe27622b82519b11"
+      "source": "https://cnb.cool/cnb/skills/cnb-skill.git",
+      "sourceType": "git",
+      "sourceUrl": "https://cnb.cool/cnb/skills/cnb-skill.git"
     },
     "cnb-code-review": {
-      "source": "https://cnb.cool/cnb/skills/cnb-skill.git",
-      "sourceUrl": "https://cnb.cool/cnb/skills/cnb-skill.git",
-      "sourceType": "git",
+      "commit": "93927c36cba4074b0a2d752f7bd1698232b274bb",
+      "computedHash": "6b690caccb6121ecdacc05a2cdfaf3302f0927dae9306b358bb72f6fc57b1154",
+      "installMode": "copy",
       "skillPath": "skills/cnb-code-review/SKILL.md",
-      "computedHash": "54c200a647c51f38aebbc9eac1337b0d3c0695206ea570e1e33b14347e4e24f5"
+      "source": "https://cnb.cool/cnb/skills/cnb-skill.git",
+      "sourceType": "git",
+      "sourceUrl": "https://cnb.cool/cnb/skills/cnb-skill.git"
     },
     "cnb-docs": {
-      "source": "https://cnb.cool/cnb/skills/cnb-skill.git",
-      "sourceUrl": "https://cnb.cool/cnb/skills/cnb-skill.git",
-      "sourceType": "git",
+      "commit": "93927c36cba4074b0a2d752f7bd1698232b274bb",
+      "computedHash": "3918dcf1c31fccc281af63f60d7058be24703d6f89c8c77642a4b48372847462",
+      "installMode": "copy",
       "skillPath": "skills/cnb-docs/SKILL.md",
-      "computedHash": "27de25ad8913c32b30c06a0de8185f787bf054ab1423e7115e0bacb3116234fe"
+      "source": "https://cnb.cool/cnb/skills/cnb-skill.git",
+      "sourceType": "git",
+      "sourceUrl": "https://cnb.cool/cnb/skills/cnb-skill.git"
+    },
+    "cnb-npc-help-npc": {
+      "commit": "93927c36cba4074b0a2d752f7bd1698232b274bb",
+      "computedHash": "c765d7c83cdf0f75d39d329947cf15dc56b702337b94b818fefafe8b96186f9f",
+      "installMode": "copy",
+      "skillPath": "skills/cnb-npc-help-npc/SKILL.md",
+      "source": "https://cnb.cool/cnb/skills/cnb-skill.git",
+      "sourceType": "git",
+      "sourceUrl": "https://cnb.cool/cnb/skills/cnb-skill.git"
     },
     "cnb-npc-search": {
-      "source": "https://cnb.cool/cnb/skills/cnb-skill.git",
-      "sourceUrl": "https://cnb.cool/cnb/skills/cnb-skill.git",
-      "sourceType": "git",
+      "computedHash": "eff88cdec258ef89cd196bcbf2f4e6e86e94239fed260ba4d3372bee90c124d2",
       "skillPath": "skills/cnb-npc-search/SKILL.md",
-      "computedHash": "eff88cdec258ef89cd196bcbf2f4e6e86e94239fed260ba4d3372bee90c124d2"
+      "source": "https://cnb.cool/cnb/skills/cnb-skill.git",
+      "sourceType": "git",
+      "sourceUrl": "https://cnb.cool/cnb/skills/cnb-skill.git"
     },
     "cnb-pipeline": {
-      "source": "https://cnb.cool/cnb/skills/cnb-skill.git",
-      "sourceUrl": "https://cnb.cool/cnb/skills/cnb-skill.git",
-      "sourceType": "git",
+      "commit": "93927c36cba4074b0a2d752f7bd1698232b274bb",
+      "computedHash": "ecf6be525c840ec6b7d714a446113212345f5cdf0f22e25038c71312f420bcd1",
+      "installMode": "copy",
       "skillPath": "skills/cnb-pipeline/SKILL.md",
-      "computedHash": ""
+      "source": "https://cnb.cool/cnb/skills/cnb-skill.git",
+      "sourceType": "git",
+      "sourceUrl": "https://cnb.cool/cnb/skills/cnb-skill.git"
     },
     "cnb-pr-analysis": {
-      "source": "https://cnb.cool/cnb/skills/cnb-skill.git",
-      "sourceUrl": "https://cnb.cool/cnb/skills/cnb-skill.git",
-      "sourceType": "git",
+      "computedHash": "df2c4c3c25c02aac8d03741fe040d6bb516755e65825789831fe2b902ee84c4e",
       "skillPath": "skills/cnb-pr-analysis/SKILL.md",
-      "computedHash": "df2c4c3c25c02aac8d03741fe040d6bb516755e65825789831fe2b902ee84c4e"
+      "source": "https://cnb.cool/cnb/skills/cnb-skill.git",
+      "sourceType": "git",
+      "sourceUrl": "https://cnb.cool/cnb/skills/cnb-skill.git"
     },
     "cnb-repo-knowledge-base": {
-      "source": "https://cnb.cool/cnb/skills/cnb-skill.git",
-      "sourceUrl": "https://cnb.cool/cnb/skills/cnb-skill.git",
-      "sourceType": "git",
+      "commit": "93927c36cba4074b0a2d752f7bd1698232b274bb",
+      "computedHash": "53225fc5070a671aabe08844d621ffab36264c6ed674787b72c696acd02f15ad",
+      "installMode": "copy",
       "skillPath": "skills/cnb-repo-knowledge-base/SKILL.md",
-      "computedHash": "3da10d9929f7a1746d0eba36d0e8ed2633fef4087f43c2df8a7172821a60742b"
+      "source": "https://cnb.cool/cnb/skills/cnb-skill.git",
+      "sourceType": "git",
+      "sourceUrl": "https://cnb.cool/cnb/skills/cnb-skill.git"
     },
     "cnb-tapd-resource-fetcher": {
-      "source": "https://cnb.cool/cnb/skills/cnb-skill.git",
-      "sourceUrl": "https://cnb.cool/cnb/skills/cnb-skill.git",
-      "sourceType": "git",
+      "commit": "93927c36cba4074b0a2d752f7bd1698232b274bb",
+      "computedHash": "9eb4df84a377ea570cf0e906a82f60284f20b84ac555ea1b693b4ed9cd5beff0",
+      "installMode": "copy",
       "skillPath": "skills/cnb-tapd-resource-fetcher/SKILL.md",
-      "computedHash": "b2895c13b9dbfc8c7d41eaedb7408c9ccd2cbb7740af4a8954d4bd4630ee9b03"
+      "source": "https://cnb.cool/cnb/skills/cnb-skill.git",
+      "sourceType": "git",
+      "sourceUrl": "https://cnb.cool/cnb/skills/cnb-skill.git"
     },
     "cnb-text-path-converter": {
-      "source": "https://cnb.cool/cnb/skills/cnb-skill.git",
-      "sourceUrl": "https://cnb.cool/cnb/skills/cnb-skill.git",
-      "sourceType": "git",
+      "commit": "93927c36cba4074b0a2d752f7bd1698232b274bb",
+      "computedHash": "5ff9a836ddb6d67c357777c85b72e6c90f9fd2f8278097bb490083593fd10e6e",
+      "installMode": "copy",
       "skillPath": "skills/cnb-text-path-converter/SKILL.md",
-      "computedHash": "a6e9a7579fb3c0b57b75fd7d7240c21755bd8bc03d814e5924f451a152aa6de7"
+      "source": "https://cnb.cool/cnb/skills/cnb-skill.git",
+      "sourceType": "git",
+      "sourceUrl": "https://cnb.cool/cnb/skills/cnb-skill.git"
     },
     "cnb-upload-attachment": {
-      "source": "https://cnb.cool/cnb/skills/cnb-skill.git",
-      "sourceUrl": "https://cnb.cool/cnb/skills/cnb-skill.git",
-      "sourceType": "git",
+      "commit": "93927c36cba4074b0a2d752f7bd1698232b274bb",
+      "computedHash": "a47d35107071b3ba523286cc31d5cd4ab1e4993dbaeefb1df7eb5629be9e8351",
+      "installMode": "copy",
       "skillPath": "skills/cnb-upload-attachment/SKILL.md",
-      "computedHash": "b032f8997d46d4807b3da2c84e6a9b3cdccbe60fa0fbbd4ab2046827260aa504"
+      "source": "https://cnb.cool/cnb/skills/cnb-skill.git",
+      "sourceType": "git",
+      "sourceUrl": "https://cnb.cool/cnb/skills/cnb-skill.git"
+    },
+    "cnb-version": {
+      "commit": "93927c36cba4074b0a2d752f7bd1698232b274bb",
+      "computedHash": "9bbf632df5e7fd6b22ad710131163a745a89bc256cc2ea2e767a6c31b4ddd92c",
+      "installMode": "copy",
+      "skillPath": "skills/cnb-version/SKILL.md",
+      "source": "https://cnb.cool/cnb/skills/cnb-skill.git",
+      "sourceType": "git",
+      "sourceUrl": "https://cnb.cool/cnb/skills/cnb-skill.git"
     },
     "create-auth": {
-      "source": "better-auth/skills",
-      "sourceType": "github",
+      "computedHash": "6f68253a5ab812aa8c9b70c57609aca763093a594e3b07163142e0fa7d64904a",
       "skillPath": "better-auth/create-auth/SKILL.md",
-      "computedHash": "6f68253a5ab812aa8c9b70c57609aca763093a594e3b07163142e0fa7d64904a"
+      "source": "better-auth/skills",
+      "sourceType": "github"
     },
     "email-and-password-best-practices": {
-      "source": "better-auth/skills",
-      "sourceType": "github",
+      "computedHash": "407c1244202876daa748818ed41dc55afde1b3f7aec48ae3a1f1c8a7ee40465e",
       "skillPath": "better-auth/emailAndPassword/SKILL.md",
-      "computedHash": "407c1244202876daa748818ed41dc55afde1b3f7aec48ae3a1f1c8a7ee40465e"
+      "source": "better-auth/skills",
+      "sourceType": "github"
     },
     "organization-best-practices": {
-      "source": "better-auth/skills",
-      "sourceType": "github",
+      "computedHash": "e5b1238c3b62c789918fe397ed52787742e50944343de33f459629f29b0fe922",
       "skillPath": "better-auth/organization/SKILL.md",
-      "computedHash": "e5b1238c3b62c789918fe397ed52787742e50944343de33f459629f29b0fe922"
+      "source": "better-auth/skills",
+      "sourceType": "github"
     },
     "prisma-cli": {
-      "source": "prisma/skills",
-      "sourceType": "github",
-      "skillPath": "prisma-cli/SKILL.md",
       "computedHash": "5867232acad55272d7278be9144b2cb8dcadd500d5a60a89260a2332bf70bd62",
-      "installMode": "copy"
+      "installMode": "copy",
+      "skillPath": "prisma-cli/SKILL.md",
+      "source": "prisma/skills",
+      "sourceType": "github"
     },
     "prisma-client-api": {
-      "source": "prisma/skills",
-      "sourceType": "github",
-      "skillPath": "prisma-client-api/SKILL.md",
       "computedHash": "a4810158b4b436a69e782e6fab95a0ed5e5e0b2786c2ed00322051d29c4c2b64",
-      "installMode": "copy"
+      "installMode": "copy",
+      "skillPath": "prisma-client-api/SKILL.md",
+      "source": "prisma/skills",
+      "sourceType": "github"
     },
     "prisma-database-setup": {
-      "source": "prisma/skills",
-      "sourceType": "github",
-      "skillPath": "prisma-database-setup/SKILL.md",
       "computedHash": "79848d903a92d69c3ee173fe26e565381b7b8a2ca66f82da156093e981087ce5",
-      "installMode": "copy"
+      "installMode": "copy",
+      "skillPath": "prisma-database-setup/SKILL.md",
+      "source": "prisma/skills",
+      "sourceType": "github"
     },
     "prisma-driver-adapter-implementation": {
-      "source": "prisma/skills",
-      "sourceType": "github",
-      "skillPath": "prisma-driver-adapter-implementation/SKILL.md",
       "computedHash": "6786760df68cf983505e8ea085c2ffa5253a0aa70c7b9ed72031d5f106d7d44f",
-      "installMode": "copy"
+      "installMode": "copy",
+      "skillPath": "prisma-driver-adapter-implementation/SKILL.md",
+      "source": "prisma/skills",
+      "sourceType": "github"
     },
     "prisma-orm-setup": {
-      "source": "prisma/skills",
-      "sourceType": "github",
-      "skillPath": "prisma-orm-setup/SKILL.md",
       "computedHash": "04fe23d99323d5f97675b5038d7d42cec0b5d0ff5871929bd73412afb7941218",
-      "installMode": "copy"
+      "installMode": "copy",
+      "skillPath": "prisma-orm-setup/SKILL.md",
+      "source": "prisma/skills",
+      "sourceType": "github"
     },
     "prisma-upgrade-v7": {
-      "source": "prisma/skills",
-      "sourceType": "github",
-      "skillPath": "prisma-upgrade-v7/SKILL.md",
       "computedHash": "f6e8519788f89e6ee404091eba28236af67551e450f100c9595b208d840770d9",
-      "installMode": "copy"
+      "installMode": "copy",
+      "skillPath": "prisma-upgrade-v7/SKILL.md",
+      "source": "prisma/skills",
+      "sourceType": "github"
     },
     "shuorenhua": {
-      "source": "MrGeDiao/shuorenhua",
-      "sourceType": "github",
-      "skillPath": "skills/shuorenhua/SKILL.md",
       "computedHash": "ddabb94693c6ea7584d39ccd4f61c1d05fd22a605fc5db61f6e3127c35b9ab2c",
-      "installMode": "copy"
+      "installMode": "copy",
+      "skillPath": "skills/shuorenhua/SKILL.md",
+      "source": "MrGeDiao/shuorenhua",
+      "sourceType": "github"
     },
     "two-factor-authentication-best-practices": {
-      "source": "better-auth/skills",
-      "sourceType": "github",
+      "computedHash": "89ca7fde92a69aec2cf7407d29058c5428e17d228e2578c79e0129d128524f38",
       "skillPath": "better-auth/twoFactor/SKILL.md",
-      "computedHash": "89ca7fde92a69aec2cf7407d29058c5428e17d228e2578c79e0129d128524f38"
+      "source": "better-auth/skills",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }

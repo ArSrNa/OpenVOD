@@ -17,28 +17,27 @@
 
 **admin 进程承担"确保数据表可用"的调度职责，迁移仍由 `packages/db` 的 Prisma CLI 执行。**
 
-- 触发点两处，共用同一个进程内任务：
-  1. `instrumentation.register()`（生产启动，fire-and-forget，不阻塞启动）；
-  2. `/setup` 页面的 `POST /api/setup/database`（SSE 流式日志）。
+- 触发点：首次打开管理端。`/setup` 页面拿到 `database_initialized:false` 后自动调用 `POST /api/setup/database`（SSE 流式日志），用户能看着它一行行走完。
+  `instrumentation.register()` 只在启动时做一次只读探测并打印「未初始化，首次打开管理端会自动建表」，**不在进程启动时建表**——否则初始化会在几秒内静默完成，既看不到日志，也变成每次重启都跑一遍迁移。
 - 执行顺序：`SELECT 1 FROM system_settings LIMIT 1` 探测 →
   - 连不上 / 库不存在：立即失败并给出原因，**不尝试建库**（MySQL 建库需要权限与命名决策，不属于初始化）；
   - 其余情况（含表已存在）：`spawn` `packages/db/node_modules/prisma/build/index.js`，MySQL 跑 `migrate deploy`，SQLite 跑 `db push`，cwd 固定 `packages/db`。迁移命令幂等，顺带把镜像升级带来的新迁移应用掉；
   - 执行后再探测一次：表可用即成功（`already_ready` / `initialized`），否则带退出码与日志失败。
 - 日志进入进程内缓冲（上限 2000 行），SSE 回放给向导页；连接串凭据与环境变量赋值一律脱敏。
-- 失败不阻断启动，也不缓存失败结果；`/setup` 页显示原因并提供「重试」。
+- 失败不缓存，`/setup` 页显示原因并提供「重试」，页面本身照常打开。
 - `/api/setup` 在空库时返回 `200 {setup_completed:false, database_initialized:false, database_state, database_message}`，而不是 500；`POST /api/setup` 在建表前也会先确保表可用，绕过页面直接提交不会写到一个不存在的库。
 
 ## 理由
 
 - 迁移文件、schema 归属与执行目录都在 `packages/db`，admin 只做调度，不复制迁移逻辑，ADR-0011「迁移只能由 packages/db 执行」仍然成立。
-- 启动时不阻塞：MySQL 空库首次应用 22 个迁移要几秒，网络库更久；阻塞会让容器启动探测误判。向导页通过 SSE 展示进度，用户能看见在做什么。
+- 由页面触发而不是启动触发：初始化过程必须对部署者可见；同时避免每次容器重启都跑一遍迁移命令。
 - 复用向导而不是新增部署步骤：ADR-0015 已经规定「首次进入管理台逐步配置」，建表是同一流程的前置动作。
 - 探测优先于执行：库不可达时不 spawn 子进程，错误信息聚焦在 `DATABASE_URL`，不会用几十行迁移重试日志淹没真正原因。
 
 ## 约束与边界
 
-- 只在 `NEXT_RUNTIME=nodejs` 且非 `phase-production-build` 时执行：`next build` 也会调用 `register`，构建期不能连库。
-- 进程内单例去重；多副本同时启动时依赖 `migrate deploy` / `db push` 的幂等性。v1 部署形态（compose 单 admin 副本 / SCF 单容器）不触发并发建表。
+- 只在 `NEXT_RUNTIME=nodejs` 且非 `phase-production-build` 时探测：`next build` 也会调用 `register`，构建期不能连库。
+- 进程内单例去重；多副本同时首次访问时依赖 `migrate deploy` / `db push` 的幂等性。v1 部署形态（compose 单 admin 副本 / SCF 单容器）不触发并发建表。
 - admin 的数据库账号需要 DDL 权限。delivery 仍用受限账号（ADR-0011），不受影响。
 - 日志只保留在进程内，重启即清空；不做持久化。
 

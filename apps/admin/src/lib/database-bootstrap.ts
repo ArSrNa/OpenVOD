@@ -13,7 +13,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
-import { currentProvider, getDb, type DBProvider } from "@openvod/db";
+import { currentProvider, getDb, resetDb, type DBProvider } from "@openvod/db";
 
 export type DatabaseProbeKind = "ready" | "missing_tables" | "missing_database" | "unreachable";
 
@@ -70,6 +70,23 @@ export function classifyDatabaseError(e: unknown): DatabaseProbe {
   return { ready: false, kind: "unreachable", message: text };
 }
 
+/**
+ * 丢弃被卡住的连接池：首次连接失败后 MariaDB 池可能一直复用坏连接，
+ * 之后即使库恢复也会每次 8s 超时。先清 Prisma 单例，让下一次调用建新池，
+ * 旧实例的后台断开不阻塞探测。
+ */
+function dropBrokenPool(): void {
+  try {
+    const db = getDb<{ $disconnect?: () => Promise<void> }>();
+    resetDb();
+    const closing = db.$disconnect?.();
+    if (closing) void closing.catch(() => undefined);
+  } catch {
+    // 单例尚未建立（如 DATABASE_URL 缺失），无需处理
+    resetDb();
+  }
+}
+
 /** 探测数据表是否已建好（只读、轻量）。连接失败时 8s 内返回，避免向导停在空白页。 */
 export async function probeDatabase(): Promise<DatabaseProbe> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -89,7 +106,10 @@ export async function probeDatabase(): Promise<DatabaseProbe> {
     if (e instanceof Error && /DATABASE_URL 未配置/.test(e.message)) {
       return { ready: false, kind: "unreachable", message: "DATABASE_URL 未配置" };
     }
-    return classifyDatabaseError(e);
+    const result = classifyDatabaseError(e);
+    // 连接层失败（含超时、认证失败）：下一个请求换新池，否则「重试」会一直撞旧池
+    if (result.kind === "unreachable") dropBrokenPool();
+    return result;
   } finally {
     if (timer) clearTimeout(timer);
   }
@@ -231,14 +251,8 @@ async function runBootstrap(): Promise<BootstrapResult> {
   return { ok: false, state: "failed", message };
 }
 
-/**
- * 确保数据表可用。成功结果进程内缓存；失败不缓存，允许重试。
- * 并发调用共享同一个任务。
- */
-export function ensureDatabaseReady(): Promise<BootstrapResult> {
-  if (cached) return Promise.resolve(cached);
+function startBootstrap(): Promise<BootstrapResult> {
   if (inflight) return inflight;
-
   const task = runBootstrap()
     .catch((e) => {
       const message = e instanceof Error ? e.message : "初始化过程异常";
@@ -254,4 +268,18 @@ export function ensureDatabaseReady(): Promise<BootstrapResult> {
     inflight = null;
   });
   return inflight;
+}
+
+/**
+ * 确保数据表可用。并发调用共享同一个任务；成功结果缓存，但复用前先探测一次——
+ * 库被清空 / 表被删后不能拿旧结果糊弄向导。失败不缓存，允许重试。
+ */
+export async function ensureDatabaseReady(): Promise<BootstrapResult> {
+  if (inflight) return inflight;
+  if (cached) {
+    const probe = await probeDatabase();
+    if (probe.ready) return cached;
+    cached = null;
+  }
+  return startBootstrap();
 }

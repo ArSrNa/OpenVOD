@@ -443,8 +443,12 @@ main:
   # tag_push 只在发版时跑，缺了这条徽章会一直是 unknown。
   # 不加 key：与 *publish-sdk 保持同一个默认覆盖率数据（指定 key 会改写 meta，徽章读不到）。
   # 只在 main 生效，不卡 PR；覆盖率红线不设，避免 SDK 覆盖率波动阻断无关提交。
+  # ifModify：只改 packages/player-sdk/ 时才跑单测和覆盖率上报；push 到 main 是非新建分支，
+  # CNB 会对比 before/after 统计变更文件，ifModify 在此事件上生效（语法手册「支持事件」第一条）。
   push:
     - name: 单测与覆盖率上报
+      ifModify:
+        - "packages/player-sdk/**"
       docker:
         image: docker.cnb.cool/arsrna/media/openvod/dev:latest
       stages:

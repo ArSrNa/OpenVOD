@@ -41,7 +41,9 @@ ALTER TABLE `media_categories`
   ADD COLUMN `kind` ENUM('VIDEO', 'AUDIO') NOT NULL DEFAULT 'VIDEO';
 
 ALTER TABLE `media_categories` DROP INDEX `media_categories_parent_id_name_key`;
-ALTER TABLE `media_categories` DROP INDEX `media_categories_parent_id_idx`;
+-- 注意：`media_categories_parent_id_idx` 不能删——它是外键 `media_categories_parent_id_fkey`
+-- 唯一以 parent_id 为最左前缀的索引，MySQL 会报 1553（needed in a foreign key constraint）。
+-- 新增的 `(kind, parent_id)` 复合索引以 kind 开头，不能顶替它。
 
 ALTER TABLE `media_categories`
   ADD UNIQUE INDEX `media_categories_kind_parent_id_name_key`(`kind`, `parent_id`, `name`),

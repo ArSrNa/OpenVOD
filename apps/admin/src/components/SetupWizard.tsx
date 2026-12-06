@@ -1,10 +1,11 @@
 "use client";
 
-import { Alert, Button, Card, Form, Input, Modal, Steps, Switch, Typography, App as AntApp, theme } from "antd";
+import { Alert, Button, Card, Collapse, Form, Input, Modal, Spin, Steps, Switch, Typography, App as AntApp, theme } from "antd";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-// 首次启动向导（/setup，ADR-0015）：
+// 首次启动向导（/setup，ADR-0015 / ADR-0028）：
+// 进入时若数据表尚未建好，先就地初始化并展示日志，随后进入配置步骤。
 // Step 1 对象存储（必填）——写 system_settings（SecretAccessKey 经 MK 封装入库）；
 // Step 2 可选项 —— 播放域名 / 首个管理员账号 / OIDC；密钥未提供时服务端自动生成。
 // 提交后 setup_completed 落库，业务链路（分发端 / Worker 读同一设置）即可启动。
@@ -33,6 +34,27 @@ type EnvCheck =
     | { kind: "completed" }
     | { kind: "unknown"; message: string };
 
+/** 数据库初始化状态：running（进行中）/ failed（可重试）/ ready（进入向导） */
+type DbInit =
+    | { kind: "running"; log: string[] }
+    | { kind: "failed"; message: string; log: string[] }
+    | { kind: "ready"; log: string[] };
+
+interface SetupCheckResponse {
+    database_initialized?: boolean;
+    database_message?: string;
+    master_keys_ok?: boolean;
+    master_keys_error?: string | null;
+    master_keys_hint?: string | null;
+}
+
+interface SetupEvent {
+    type: "log" | "done";
+    line?: string;
+    ok?: boolean;
+    message?: string;
+}
+
 export function SetupWizard() {
     const { message } = AntApp.useApp();
     // 底色跟 antd 主题走（深色模式下不再是一块固定的浅灰）
@@ -42,41 +64,125 @@ export function SetupWizard() {
     const [step, setStep] = useState(0);
     const [submitting, setSubmitting] = useState(false);
     const [envCheck, setEnvCheck] = useState<EnvCheck>({ kind: "pending" });
+    const [dbInit, setDbInit] = useState<DbInit>({ kind: "running", log: [] });
     const [playbackAccount, setPlaybackAccount] = useState<{ username: string; password: string } | null>(null);
+    const logBoxRef = useRef<HTMLPreElement | null>(null);
+    const aliveRef = useRef(true);
+
+    // 边跑边追加，结束后日志仍保留在向导顶部（可折叠查看）
+    const runDbInit = useCallback(async () => {
+        setDbInit({ kind: "running", log: [] });
+        const lines: string[] = [];
+        const append = (line: string) => {
+            lines.push(line);
+            if (aliveRef.current) setDbInit({ kind: "running", log: [...lines] });
+        };
+
+        let finished: SetupEvent | null = null;
+        let failure: string | null = null;
+        try {
+            const res = await fetch("/api/setup/database", { method: "POST", cache: "no-store" });
+            if (!res.ok || !res.body) {
+                const body = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+                throw new Error(body?.error?.message ?? `初始化接口返回 HTTP ${res.status}`);
+            }
+            const reader = res.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = "";
+            for (;;) {
+                const { value, done } = await reader.read();
+                if (done) break;
+                buffer += decoder.decode(value, { stream: true });
+                let boundary = buffer.indexOf("\n\n");
+                while (boundary >= 0) {
+                    const chunk = buffer.slice(0, boundary);
+                    buffer = buffer.slice(boundary + 2);
+                    const payload = chunk
+                        .split("\n")
+                        .filter((l) => l.startsWith("data:"))
+                        .map((l) => l.slice(5).trimStart())
+                        .join("\n");
+                    if (payload) {
+                        try {
+                            const event = JSON.parse(payload) as SetupEvent;
+                            if (event.type === "log" && typeof event.line === "string") append(event.line);
+                            else if (event.type === "done") finished = event;
+                        } catch {
+                            // 单行解析失败不影响后续日志
+                        }
+                    }
+                    boundary = buffer.indexOf("\n\n");
+                }
+            }
+        } catch (e) {
+            failure = (e as Error).message;
+        }
+        if (!aliveRef.current) return;
+
+        if (finished && finished.ok) {
+            setDbInit({ kind: "ready", log: lines });
+            return;
+        }
+        setDbInit({ kind: "failed", message: finished?.message ?? failure ?? "初始化未完成", log: lines });
+    }, []);
 
     useEffect(() => {
+        aliveRef.current = true;
         let cancelled = false;
-        fetch("/api/setup", { cache: "no-store" })
-            .then(async (r) => {
-                // 403 = 该实例已完成初始化（本页只是历史标签页 / 手工访问）→ 回登录页，
-                // 不能按“MK 未配置”渲染（旧实现把任何非 2xx 都当成 MK 缺失，误导排查方向）
-                if (r.status === 403) return { kind: "completed" } as EnvCheck;
-                if (!r.ok) return { kind: "unknown", message: `自检接口返回 HTTP ${r.status}` } as EnvCheck;
-                const b = (await r.json().catch(() => null)) as
-                    | { master_keys_ok?: boolean; master_keys_error?: string | null; master_keys_hint?: string | null }
-                    | null;
-                if (!b) return { kind: "unknown", message: "自检接口响应无法解析" } as EnvCheck;
-                return {
-                    kind: "ok",
-                    masterKeysOk: Boolean(b.master_keys_ok),
-                    error: b.master_keys_error ?? null,
-                    hint: b.master_keys_hint ?? null,
-                } as EnvCheck;
-            })
-            .catch((e: Error) => ({ kind: "unknown", message: `无法访问自检接口：${e.message}` }) as EnvCheck)
-            .then((state) => {
+        const boot = async () => {
+            let res: Response;
+            try {
+                res = await fetch("/api/setup", { cache: "no-store" });
+            } catch (e) {
                 if (cancelled) return;
-                if (state.kind === "completed") {
-                    message.info("系统已完成初始化，正在跳转登录页");
-                    router.replace("/login");
-                    return;
-                }
-                setEnvCheck(state);
+                setEnvCheck({ kind: "unknown", message: `无法访问自检接口：${(e as Error).message}` });
+                setDbInit({ kind: "ready", log: [] });
+                return;
+            }
+            if (cancelled) return;
+            // 403 = 该实例已完成初始化（本页只是历史标签页 / 手工访问）→ 回登录页，
+            // 不能按“MK 未配置”渲染（旧实现把任何非 2xx 都当成 MK 缺失，误导排查方向）
+            if (res.status === 403) {
+                message.info("系统已完成初始化，正在跳转登录页");
+                router.replace("/login");
+                return;
+            }
+            if (!res.ok) {
+                setEnvCheck({ kind: "unknown", message: `自检接口返回 HTTP ${res.status}` });
+                setDbInit({ kind: "ready", log: [] });
+                return;
+            }
+            const body = (await res.json().catch(() => null)) as SetupCheckResponse | null;
+            if (cancelled) return;
+            if (!body) {
+                setEnvCheck({ kind: "unknown", message: "自检接口响应无法解析" });
+                setDbInit({ kind: "ready", log: [] });
+                return;
+            }
+            setEnvCheck({
+                kind: "ok",
+                masterKeysOk: Boolean(body.master_keys_ok),
+                error: body.master_keys_error ?? null,
+                hint: body.master_keys_hint ?? null,
             });
+            if (body.database_initialized === false) {
+                await runDbInit();
+            } else {
+                setDbInit({ kind: "ready", log: [] });
+            }
+        };
+        void boot();
         return () => {
             cancelled = true;
+            aliveRef.current = false;
         };
-    }, [message, router]);
+    }, [message, router, runDbInit]);
+
+    // 日志跟随到底部
+    useEffect(() => {
+        const el = logBoxRef.current;
+        if (el) el.scrollTop = el.scrollHeight;
+    }, [dbInit]);
 
     const onFinish = async (v: SetupForm) => {
         setSubmitting(true);
@@ -133,6 +239,61 @@ export function SetupWizard() {
         }
     };
 
+    // 建表阶段：只显示进度与日志，避免用户在表不存在时提交向导
+    if (dbInit.kind !== "ready") {
+        return (
+            <div style={{ minHeight: "100vh", display: "grid", placeItems: "center", background: token.colorBgLayout }}>
+                <Card style={{ width: 720 }}>
+                    <Typography.Title level={4} style={{ textAlign: "center", marginTop: 4 }}>
+                        正在初始化数据库
+                    </Typography.Title>
+                    <div style={{ display: "flex", justifyContent: "center", marginBottom: 12 }}>
+                        {dbInit.kind === "running" ? <Spin /> : null}
+                    </div>
+                    {dbInit.kind === "failed" && (
+                        <>
+                            <Alert
+                                type="error"
+                                showIcon
+                                style={{ marginBottom: 12 }}
+                                message="数据库初始化失败"
+                                description={
+                                    <span>
+                                        {dbInit.message}
+                                        <br />
+                                        检查 DATABASE_URL / DB_PROVIDER 后重试。
+                                    </span>
+                                }
+                            />
+                            <Button type="primary" onClick={() => void runDbInit()} style={{ marginBottom: 12 }}>
+                                重试
+                            </Button>
+                        </>
+                    )}
+                    <pre
+                        ref={logBoxRef}
+                        style={{
+                            margin: 0,
+                            maxHeight: 280,
+                            minHeight: 160,
+                            overflow: "auto",
+                            padding: 12,
+                            borderRadius: 8,
+                            background: token.colorFillQuaternary,
+                            color: token.colorTextSecondary,
+                            fontSize: 12,
+                            lineHeight: 1.6,
+                            whiteSpace: "pre-wrap",
+                            wordBreak: "break-all",
+                        }}
+                    >
+                        {dbInit.log.length ? dbInit.log.join("\n") : "等待日志…"}
+                    </pre>
+                </Card>
+            </div>
+        );
+    }
+
     return (
         <div style={{ minHeight: "100vh", display: "grid", placeItems: "center", background: token.colorBgLayout }}>
             <Card style={{ width: 640 }}>
@@ -142,6 +303,38 @@ export function SetupWizard() {
                 <Typography.Paragraph type="secondary" style={{ textAlign: "center", fontSize: 13 }}>
                     配置对象存储即可开箱使用；播放域名、SSO、管理员账号可稍后配置
                 </Typography.Paragraph>
+                {dbInit.log.length > 0 && (
+                    <Collapse
+                        size="small"
+                        ghost
+                        style={{ marginBottom: 12 }}
+                        items={[
+                            {
+                                key: "db-init-log",
+                                label: `数据库初始化日志（${dbInit.log.length} 行）`,
+                                children: (
+                                    <pre
+                                        style={{
+                                            margin: 0,
+                                            maxHeight: 200,
+                                            overflow: "auto",
+                                            padding: 12,
+                                            borderRadius: 8,
+                                            background: token.colorFillQuaternary,
+                                            color: token.colorTextSecondary,
+                                            fontSize: 12,
+                                            lineHeight: 1.6,
+                                            whiteSpace: "pre-wrap",
+                                            wordBreak: "break-all",
+                                        }}
+                                    >
+                                        {dbInit.log.join("\n")}
+                                    </pre>
+                                ),
+                            },
+                        ]}
+                    />
+                )}
                 {envCheck.kind === "unknown" && (
                     <Alert
                         type="warning"

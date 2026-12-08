@@ -1,6 +1,13 @@
 import type { NextConfig } from "next";
+import { fileURLToPath } from "node:url";
+
+// monorepo 的 workspace 源码包要一起被追踪，否则 standalone 产物缺模块。
+const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
 
 const nextConfig: NextConfig = {
+  // 镜像只复制 standalone 产物（ADR-0029 之后的镜像瘦身）；serverExternalPackages 仍保留原生驱动
+  output: "standalone",
+  outputFileTracingRoot: repoRoot,
   // monorepo 内 TS 源码包交给 Next 转译（ADR-0001 包边界）
   transpilePackages: [
     "@openvod/db",

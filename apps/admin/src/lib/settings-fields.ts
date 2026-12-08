@@ -97,12 +97,14 @@ export const SETTINGS_GROUPS = {
     title: "任务设置",
     fields: [
       {
-        key: "worker_mode", label: "Worker 运行模式", type: "enum",
+        key: "transcode_mode", label: "转码推送模式", type: "enum",
         options: [
-          { value: "resident", label: "常驻轮询（定时轮询数据库接任务）" },
-          { value: "http", label: "HTTP 唤醒（收到 HTTP 请求才接任务）" },
-          { value: "invoked", label: "异步函数（只跑请求里指定的任务，需挂载文件系统）" },
+          { value: "resident", label: "常驻轮询（Worker 定时接任务）" },
+          { value: "http", label: "HTTP 唤醒（Worker 收到请求才接任务）" },
+          { value: "invoked", label: "异步函数（Worker 只跑指定任务，需挂载文件系统）" },
+          { value: "local", label: "本机转码（不需要 Worker，任务由当前管理端执行）" },
         ],
+        help: "本机转码要求管理端留足临时磁盘，且只保留一个管理端实例",
       },
       { key: "worker_notify_url", label: "Worker 唤醒地址", type: "text", placeholder: "https://worker.example.com", help: "HTTP 模式下用这个地址唤醒 Worker" },
       { key: "worker_notify_secret", label: "Worker 唤醒密钥", type: "secret", help: "至少 16 字符，要和 Worker 的 WORKER_NOTIFY_SECRET 一致" },

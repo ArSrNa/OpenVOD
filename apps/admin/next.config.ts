@@ -8,6 +8,7 @@ const nextConfig: NextConfig = {
     "@openvod/crypto",
     "@openvod/storage",
     "@openvod/transcode",
+    "@openvod/transcode-runner",
     "@openvod/contracts",
     "@openvod/hooks",
     "openvod-jssdk",

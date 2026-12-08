@@ -14,6 +14,7 @@
     "@openvod/hooks": "workspace:*",
     "@openvod/shared": "workspace:*",
     "@openvod/storage": "workspace:*",
-    "@openvod/transcode": "workspace:*"
+    "@openvod/transcode": "workspace:*",
+    "@openvod/transcode-runner": "workspace:*"
   }
 }

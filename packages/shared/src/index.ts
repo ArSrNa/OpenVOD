@@ -413,6 +413,8 @@ export const SETTING_KEYS = {
   workerMaxAttempts: "worker_max_attempts",
   workerNotifyUrl: "worker_notify_url",
   workerNotifySecret: "worker_notify_secret",
+  /** 转码执行方（ADR-0029）：worker（默认）| admin（管理端进程本地串行执行） */
+  transcodeExecutor: "transcode_executor",
   // ---- 管理端 ----
   adminBaseUrl: "admin_base_url",
   adminTrustedOrigins: "admin_trusted_origins",
@@ -467,6 +469,7 @@ export const SETTING_DEFAULTS: Record<string, string> = {
   [SETTING_KEYS.workerPollIntervalMs]: "2000",
   [SETTING_KEYS.workerLeaseMs]: "60000",
   [SETTING_KEYS.workerMaxAttempts]: "3",
+  [SETTING_KEYS.transcodeExecutor]: "worker",
   [SETTING_KEYS.adminSessionTtlSec]: "28800",
   [SETTING_KEYS.mediaIdLength]: "8",
 } as const;

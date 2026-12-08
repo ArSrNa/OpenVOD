@@ -1,6 +1,6 @@
 {
   "name": "openvod",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "devDependencies": {
     "@clack/prompts": "^1.8.1",
     "@types/bun": "^1.2.0",

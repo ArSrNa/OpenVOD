@@ -84,6 +84,7 @@ flowchart LR
 | [ADR-0027](./decisions/0027-admin-lifecycle-hooks.md) | 管理端生命周期 Hook（事件 → 自定义 Shell 脚本） | 已接受（已实现） |
 | [ADR-0028](./decisions/0028-admin-runtime-db-bootstrap.md) | 管理端运行时初始化数据库（空库自动建表 + 向导日志） | 已接受（已实现） |
 | [ADR-0029](./decisions/0029-admin-local-transcode.md) | 管理端本地转码执行模式（与 Worker 二选一） | 已接受 |
+| [ADR-0030](./decisions/0030-av1-fmp4-post-encrypt.md) | AV1 转码（fMP4 + 后置 AES-128 加密） | 已接受 |
 
 状态语义：**已接受** = 用户已拍板，或沿用仓库既有决策（开发镜像 / 前期文档）；**提议（待复核）** = 本文档给出的推荐方案，specification 前需确认。
 

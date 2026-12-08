@@ -29,6 +29,7 @@
   - `ADMIN_JOBS_ROOT` 任务目录；水印字体启动自检
 - [x] 5. 镜像与编排
   - `apps/admin/Dockerfile` 临时 stage 装 `fonts-noto-cjk`，runtime 只复制三个 ttc
+  - admin 改 Next standalone 产物；runtime 只复制追踪到的依赖，Bun 运行时保留给 Hook；Prisma CLI 单独装一份供 `/setup` 建表
   - `docker-compose.yml` 给 admin 挂 `.run/admin-jobs`
   - 更新 `env-vars.md` / `deploy-apps.md`
   - `scripts/ci/changed-scope.sh` 的 `WORKER_PATHS` 纳入 `@openvod/transcode-runner`（共享执行器改动要同时触发两个镜像）

@@ -54,4 +54,12 @@ export async function register(): Promise<void> {
   } catch (e) {
     console.error(`[admin] ffprobe 启动自检未能执行：${(e as Error).message}`);
   }
+
+  // ADR-0029：worker 模式为空操作；admin 模式在后台启动单实例串行执行器。
+  try {
+    const { startAdminTranscodeRunner } = await import("./lib/transcode-runner");
+    await startAdminTranscodeRunner();
+  } catch (e) {
+    console.error(`[admin] 本地转码执行器启动失败：${(e as Error).message}`);
+  }
 }

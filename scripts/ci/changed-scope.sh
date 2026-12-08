@@ -73,8 +73,8 @@ scope() {
 
 # ── 路径分组：改这里 = 改「哪些改动会触发哪个镜像」 ──
 # 三个 TS 镜像的构建上下文都是仓库根，共用 workspace 源码、锁文件与根 tsconfig。
-# worker 只引 packages/{contracts,crypto,db,shared,storage,transcode}，不含 player-sdk（那是 admin / player 的依赖）
-WORKER_PATHS='^(apps/worker/|packages/(contracts|crypto|db|shared|storage|transcode)/|bun\.lock$|tsconfig\.base\.json$|\.dockerignore$)'
+# worker 引 packages/{contracts,crypto,db,hooks,shared,storage,transcode,transcode-runner}，不含 player-sdk（那是 admin / player 的依赖）
+WORKER_PATHS='^(apps/worker/|packages/(contracts|crypto|db|hooks|shared|storage|transcode|transcode-runner)/|bun\.lock$|tsconfig\.base\.json$|\.dockerignore$)'
 # admin 把六个 workspace 包连同 openvod-jssdk 全引了，等于整个 packages/
 ADMIN_PATHS='^(apps/admin/|packages/|bun\.lock$|tsconfig\.base\.json$|\.dockerignore$|package\.json$)'
 # player 只引 openvod-jssdk（packages/player-sdk），不碰 @openvod/*

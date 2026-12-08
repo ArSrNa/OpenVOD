@@ -206,6 +206,15 @@ export function SettingsManager({ group = "playback" }: { group?: SettingsGroup 
         {loadError && <Alert type="error" showIcon message={loadError} action={<Button size="small" onClick={reload} disabled={disabled}>重试</Button>} style={{ marginBottom: 24 }} />}
         {saveError && <Alert type={conflict ? "warning" : "error"} showIcon message={saveError} action={conflict ? <Button size="small" onClick={reload} disabled={disabled}>重新加载</Button> : undefined} style={{ marginBottom: 24 }} />}
         {saved && <Alert type="success" showIcon message="设置已保存" style={{ marginBottom: 24 }} />}
+        {group === "worker" && String(values["transcode_mode"] ?? "") === "local" && (
+          <Alert
+            type="info"
+            showIcon
+            message="已选择本机转码"
+            description="任务由当前管理端执行，不需要 Worker；管理端要留足临时磁盘，且只保留一个实例。"
+            style={{ marginBottom: 24 }}
+          />
+        )}
         {group === "delivery" && String(values["storage_sign_mode"] ?? "") === "custom" && (
           <Alert
             type="warning"

@@ -9,6 +9,12 @@
 # Hook 的 Node.js 脚本需要 Bun 运行时（ADR-0027）：只复制官方镜像里的二进制，不额外装包。
 FROM oven/bun:1.4-debian AS bun-runtime
 
+# 文字水印字体源（ADR-0029）：整包约 90MB，最终镜像只取编译需要的三个 ttc（约 65MB）。
+FROM node:22-bookworm-slim AS fonts
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends fonts-noto-cjk \
+ && rm -rf /var/lib/apt/lists/*
+
 FROM node:22-bookworm-slim AS build
 
 # Prisma 7 已移除 Rust 查询引擎，不再需要装 openssl（ADR-0020）；ca-certificates 供 HTTPS 校验
@@ -46,6 +52,14 @@ ENV NODE_ENV=production \
     TZ=Asia/Shanghai
 WORKDIR /app
 COPY --from=build /app /app
+# 文字水印字体（ADR-0018 / ADR-0029）：drawtext 的 fontfile 指向这三个绝对路径；
+# 缺字体时 ffmpeg 不报错，中文会渲染成豆腐块，所以构建期复制 + 运行期自检。
+COPY --from=fonts /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc /usr/share/fonts/opentype/noto/
+COPY --from=fonts /usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc /usr/share/fonts/opentype/noto/
+COPY --from=fonts /usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc /usr/share/fonts/opentype/noto/
+RUN test -f /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc \
+ && test -f /usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc \
+ && test -f /usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc
 # Hook 的 Node.js 脚本（Bun 运行时）：二进制与 node:22-bookworm 同为 Debian bookworm glibc
 COPY --from=bun-runtime /usr/local/bin/bun /usr/local/bin/bun
 RUN bun --version > /dev/null

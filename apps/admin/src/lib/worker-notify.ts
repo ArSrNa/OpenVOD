@@ -73,6 +73,10 @@ export async function notifyWorkerWake(
   jobIds?: string[],
   opts?: { timeoutMs?: number },
 ): Promise<WakeNotifyResult> {
+  // ADR-0029：admin 本地执行时任务由管理端进程认领，唤醒 worker 没有意义。
+  const executor = await resolvePlain(SETTING_KEYS.transcodeExecutor).catch(() => "worker");
+  if (executor === "admin") return { notified: true, reason: "admin 本地执行，跳过 worker 唤醒" };
+
   const [url, secret] = await Promise.all([
     resolvePlain(SETTING_KEYS.workerNotifyUrl).catch(() => ""),
     resolveSecret("worker_notify_secret").catch(() => ""),

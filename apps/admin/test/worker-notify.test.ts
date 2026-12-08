@@ -90,3 +90,9 @@ test("worker_notify_secret 至少 16 字符（MK 封装键，写入侧校验）"
   expect(normalizeSettingValue("worker_notify_secret", "0123456789abcdef")).toBe("0123456789abcdef");
   expect(() => normalizeSettingValue("worker_notify_secret", "short")).toThrow(SettingsError);
 });
+
+test("transcode_executor 仅允许 worker / admin（ADR-0029）", () => {
+  expect(normalizeSettingValue("transcode_executor", "worker")).toBe("worker");
+  expect(normalizeSettingValue("transcode_executor", "Admin")).toBe("admin");
+  expect(() => normalizeSettingValue("transcode_executor", "both")).toThrow(SettingsError);
+});

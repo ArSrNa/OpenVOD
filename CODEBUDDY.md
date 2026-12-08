@@ -72,8 +72,9 @@ OpenVOD：自建云点播系统（媒资 → 转码加密 → 元数据 / 字幕
 ```
 播放端 App ──JWT──▶ apps/delivery（Go 1.26 + Chi，:9000）   热路径 / Data Plane
 管理台    ──Cookie▶ apps/admin（Next.js 全栈，:8787）        控制面 / Control Plane
-                    └─ apps/worker（Bun 常驻）ffmpeg/ffprobe 转码
-共享：MySQL(TDSQL-C)/SQLite + 对象存储（仅 S3 兼容：COS/MinIO，ADR-0005 2026-09-22 修订移除 local 驱动）
+                    ├─ apps/worker（Bun 常驻）ffmpeg/ffprobe 转码（默认，ADR-0008/0017）
+                    └─ admin 本地执行器（ADR-0029，transcode_executor=admin，单实例串行，与 Worker 二选一）
+共享：MySQL(TDSQL-C)/SQLite + 对象存储（仅 S3 兼容：COS/MinIO，ADR-0005 2026-09-22 修订移除 local 驱动）；执行器公共包 packages/transcode-runner
 ```
 
 核心播放流程（ADR-0006，全系统最重要）：App `POST /v1/auth/login` 取 ES256 JWT → `POST /v1/media/{id}/play` 创建可吊销 `playback_sessions` 并返回签名主清单 URL → delivery 从存储读原始 m3u8 做行级改写，将分片 / 密钥 / 字幕 URL 全部注入签名 token → 分片经 S3 预签名直出（COS 私有桶；可配 `STORAGE_CDN_BASE_URL` 加速域名；ADR-0019：签名形态管理端可配——`s3_presign` 默认 / `cdn_url_auth`（CDN 私有回源 + EO Token 鉴权 A/B/C/D/V 全内置）/ `custom`），**视频字节永远不经过函数** → 播放器调 key 接口取 16B CEK 本地解密。
@@ -116,7 +117,7 @@ MK（环境变量 MASTER_KEYS="版本:64位hex"，可轮换）
 - EdgeOne 发布先 `task build:edgeone`，再使用 `bun --no-env-file scripts/edgeone.ts deploy` 上传已检查的 `.edgeone` 产物到 `openvod-delivery` 的生产环境（Token 由密钥注入），最后 `bun --no-env-file scripts/check-delivery-deployment.ts <分发域名>` 验收。**不要把共享源码复制进 `cloud-functions/`**：CLI 递归扫描会把 `internal/server/server.go` 识别成入口，生成 `/server` 前缀而使 `/v1/...` 404；模块与源码副本应放暂存项目根。2026-09-22 修订详见 ADR-0003。
 - EdgeOne Go 上传产物实测未收到控制台引导变量：发布脚本显式读取 Makers Production，仅把 `DATABASE_URL` / `MASTER_KEYS` 写入私有函数包配置（该项目 env 与 admin 隔离，`DATABASE_URL` 用受限账号），入口由 `app.LoadEdgeOneEnvironment()` 补齐缺失变量并固定 `:9000`。该敏感文件禁止进入静态 assets、源码、日志或公开归档，发布后清理本地副本；SCF 仍直接读取进程环境。详见 ADR-0003。
 - 部署冒烟先等待健康接口就绪（总窗口 120s、单次 30s），随后顺序验证六项路由。EdgeOne 专用响应适配必须在提交响应前写入 Makers 状态头，防止业务 401/403 被平台替换为 HTML 500；持续故障仍让门禁失败。
-- admin 为一个 Node 22 容器（`next build` + `next start`，UI/API 同源无 CORS）；worker 为 Bun 常驻容器。
+- admin 为一个 Node 22 容器（`next build` + `next start`，UI/API 同源无 CORS）；worker 为 Bun 常驻容器。ADR-0029 新增 `transcode_executor=admin`：admin 常驻容器可单实例串行执行转码，与 Worker 二选一，任务目录 `ADMIN_JOBS_ROOT`，公共执行器在 `packages/transcode-runner`；任务设置页「转码推送模式 → 本机转码」会写入该开关。
 - P0 硬约束：转码禁止上任何函数；分片字节不经过函数；所有响应体 ≤6MB；SCF 镜像仅 x86。
 - 两应用共享一库一桶但独立发版；**MySQL 生产** delivery 必须用受限 DB 账号（约定表只读 + `playback_sessions` 读写），绝不能共用管理端全权账号（单机 SQLite 同一文件即同一信任域，无法分权）；存储键前缀即隔离（`original/` 仅管理端写，布局见 `docs/vod/spec.md §1`）。
 

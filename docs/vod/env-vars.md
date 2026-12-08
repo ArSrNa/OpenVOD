@@ -145,6 +145,10 @@ WORKER_POLL_INTERVAL_MS="2000"   # 轮询间隔（毫秒，仅 resident 模式�
 WORKER_LEASE_MS="60000"          # 任务 lease 时长（执行期按 1/3 续期，崩溃后过期重派）
 WORKER_MAX_ATTEMPTS="3"          # 单任务最大尝试次数，超过判 FAILED
 
+# ---- 转码执行方（ADR-0029）----
+TRANSCODE_EXECUTOR="worker"      # worker（默认）| admin；admin = 管理端进程本地串行执行，与 Worker 二选一
+ADMIN_JOBS_ROOT=""               # admin 本地模式任务目录；空 = os.tmpdir()/openvod-jobs（compose 挂 .run/admin-jobs）
+
 # ---- HTTP 门铃（ADR-0017；http 模式必填，admin 的 worker_notify_url / worker_notify_secret 须同值）----
 WORKER_NOTIFY_URL="https://worker.example.com"   # admin 侧配置：发起转码/重启后 POST {URL}/wake
 WORKER_NOTIFY_SECRET=""                          # /wake Bearer 密钥；http 模式缺失则拒绝启动
@@ -271,6 +275,8 @@ DELIVERY_PUBLIC_BASE_URL=""                      # 「分发端公开地址」�
 | `ADMIN_SESSION_TTL_SEC` | 否 | `28800` | 管理端会话有效期（秒），默认 8h |
 | `WORKER_NOTIFY_URL` | worker 为 http / invoked 模式时必配 | 空 | admin 门铃目标：发起转码 / 重启后 `POST {URL}/wake`（ADR-0017），限时等待 ≤5s 再返回 202；失败仅告警，任务留存队列。也可在「系统设置 → 任务设置」配置（DB > env） |
 | `WORKER_NOTIFY_SECRET` | 同上 | 空 | `/wake` Bearer 密钥（admin 发通知用；worker 侧 http 模式必填）。「系统设置」里对应键 `worker_notify_secret` 为 MK 封装存储 |
+| `TRANSCODE_EXECUTOR` | 否 | `worker` | 转码执行方（ADR-0029）：`worker` = 现状；`admin` = 管理端后台单实例串行执行，不依赖 Worker，二者不能同时运行。任务设置页的「转码推送模式 → 本机转码」写入该键；也可单独用 env 配置（DB > env） |
+| `ADMIN_JOBS_ROOT` | admin 本地模式建议配置 | `os.tmpdir()/openvod-jobs` | 管理端本地转码的任务临时目录根，需放得下源片 + 全档产物峰值；compose 默认挂 `.run/admin-jobs` |
 | `OIDC_ISSUER` | 否 | 空 | 通用 OIDC（genericOAuth）。空 = 仅本地邮箱密码登录 |
 | `OIDC_CLIENT_ID` | OIDC 时必填 | 空 | OIDC 客户端 ID |
 | `OIDC_CLIENT_SECRET` | OIDC 时必填 | 空 | OIDC 客户端密钥 |

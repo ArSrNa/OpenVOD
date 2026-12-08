@@ -43,7 +43,9 @@ root 下按资产类别分四个分区，互不嵌套：
 {root}/original/{id}.{ext}                                  # 原始上传（唯一确定媒资存在的对象）
 {root}/proceed/{id}/{templateId}/master.m3u8                # HLS 主清单（按模板分组；改写发生在分发端）
 {root}/proceed/{id}/{templateId}/{variant}/index.m3u8       # 子清单
-{root}/proceed/{id}/{templateId}/{variant}/seg-{n}.ts       # 分片（AES-128 加密）
+{root}/proceed/{id}/{templateId}/{variant}/seg-{n}.ts       # TS 分片（H.264/H.265，AES-128 加密）
+{root}/proceed/{id}/{templateId}/{variant}/init.mp4         # fMP4 初始化段（AV1，明文）
+{root}/proceed/{id}/{templateId}/{variant}/seg-{n}.m4s      # fMP4 分片（AV1，后置 AES-128 加密）
 {root}/proceed/{id}/subtitles/{trackId}.vtt                 # 字幕（保留段；trackId = 轨道唯一 ID，规则见 §7）
 {root}/proceed/{id}/lyrics/{trackId}.ttml                   # TTML 歌词（保留段；ADR-0024）
 {root}/cover/{id}/poster.jpg                                # 海报 / 封面图
@@ -243,7 +245,8 @@ MK（环境变量 MASTER_KEYS="版本:64位hex"，可多版本轮换，ADR-0006 
 1. `resolveMediaKey(store, mks, mediaId)`：该媒资**已有密钥行 → 解封复用**（多模板产物共用一份 CEK），否则 `generateMediaKey(mks)` 生成新的——**两种情况都此时不落库**；
 2. `writeKeyFiles` 写 `{jobDir}/key_info` 与 `{jobDir}/ceks/{kid}.key`（CEK 为 **16 字节裸字节**）；key_info 三行 = 占位密钥 URI / CEK 文件路径 / **纯 hex IV**：
    - 第三行**不能带 `0x`**——ffmpeg 会自行加前缀，带上即产出 `EXT-X-KEY:...IV=0x0x…` 并报 `Error setting option encryption_iv`，加密失败且分片不产出（实测 ffmpeg 6.1）；`buildKeyInfoFile` 已归一化并有单测守卫（`packages/transcode`）；
-3. ffmpeg 输出 AES-128 加密的 TS 分片 → 上传至 `proceed/{id}/{templateId}/{variant}/`（§1.3）；
+   - AV1 fMP4 不把 key_info 交给 ffmpeg（ffmpeg 不支持加密 fMP4）：key_info 可跳过写入，CEK / IV 由转码后的后置加密步骤直接使用；
+3. ffmpeg 输出 AES-128 加密的 TS 分片（H.264/H.265）或明文 fMP4 分片（AV1；转码后由执行器对 `.m4s` 做 AES-128-CBC 加密、`init.mp4` 保持明文）→ 上传至 `proceed/{id}/{templateId}/{variant}/`（§1.3）；
 4. **产物上传全部成功后**，仅当步骤 1 是**新生成**时才 `persistMediaKey(store, mediaId, key)` → 写 `hls_keys`（每媒资一份，见下）；复用时无需写库；
 5. 任务结束（成功 / 失败 / 取消）**必须** `cleanupJobDir(jobDir)`：key_info 与明文 CEK 随目录删除，不得残留。
 
@@ -294,6 +297,7 @@ MK（环境变量 MASTER_KEYS="版本:64位hex"，可多版本轮换，ADR-0006 
 
 > 队列与状态机的原始决策在 ADR-0008；本节记录进入实现后的具体规则与不变量（与 ADR 冲突时以本节为准并回写 ADR）。
 > 转码模板可关联水印模板：水印烧录发生在**每档缩放之后、编码与切片之前**（滤镜链 / 快照 / 两层校验规则见 §10.4）。
+> 执行方由 `transcode_executor` 决定（ADR-0029）：默认 `worker`；`admin` = 管理端进程后台串行认领执行，单实例、与 Worker 二选一。两种模式共用同一套执行器、状态机、日志与 Hook 派发，管理台界面不变；`admin` 模式首版取源走签名 URL，不做 Worker 的内网直连测速。
 
 ### 5.1 状态机与认领
 
@@ -321,7 +325,7 @@ MK（环境变量 MASTER_KEYS="版本:64位hex"，可多版本轮换，ADR-0006 
 
 ### 5.2 执行顺序（顺序即正确性）
 
-1. 产物先落本地 `{os.tmpdir()}/openvod-jobs/{jobId}/out/`（`{variant}/index.m3u8` + `{variant}/seg-%05d.ts`，主清单 `master.m3u8`），**全部成功后再整体上传到 `proceed/{id}/{templateId}/`**；
+1. 产物先落本地 `{os.tmpdir()}/openvod-jobs/{jobId}/out/`（`{variant}/index.m3u8` + TS 的 `{variant}/seg-%05d.ts`，或 AV1 fMP4 的 `{variant}/init.mp4` + `{variant}/seg-%05d.m4s`，主清单 `master.m3u8`），**全部成功后再整体上传到 `proceed/{id}/{templateId}/`**；
 2. 上传完成后**才**落 `hls_keys`——且仅在密钥是**新生成**时（复用已有 CEK 不写库，§4.2）；提前落库会让一次失败的转码换掉旧密钥，使既有密文无法解密；
 3. 上传成功后清理**本模板子树** `proceed/{id}/{templateId}/` 下**本次未产出**的对象（旧档位 / 旧分片），避免新旧混播；清理发生在上传之后，因此失败不会先毁掉旧产物，也**不会碰到同一媒资其它模板的产物**；
 4. 任意路径（成功 / 失败 / 取消）都要删除任务临时目录——其中含明文 CEK 与 `key_info`。
@@ -346,7 +350,7 @@ MK（环境变量 MASTER_KEYS="版本:64位hex"，可多版本轮换，ADR-0006 
 
 ### 5.5 产物布局与清单
 
-- 上传后的键与 §1.3 布局一一对应：`proceed/{id}/{templateId}/master.m3u8`、`.../{variant}/index.m3u8`、`.../{variant}/seg-*.ts`（`templateId` 取任务快照的 `template_id`，缺失时回退任务记录的 `template_id`，都没有则任务直接失败）；Content-Type：`.m3u8` = `application/vnd.apple.mpegurl`，`.ts` = `video/mp2t`；
+- 上传后的键与 §1.3 布局一一对应：`proceed/{id}/{templateId}/master.m3u8`、`.../{variant}/index.m3u8`、TS 的 `.../{variant}/seg-*.ts`、AV1 fMP4 的 `.../{variant}/init.mp4` + `.../{variant}/seg-*.m4s`（`templateId` 取任务快照的 `template_id`，缺失时回退任务记录的 `template_id`，都没有则任务直接失败）；Content-Type：`.m3u8` = `application/vnd.apple.mpegurl`，`.ts` = `video/mp2t`，`.m4s` / `.mp4` = `video/mp4`；
 - 变体目录名按**实际输出高度**命名（如 `1080p` / `150p`，同名追加序号）；`keep_original`（只加密流程）单档同规则；
 - 主清单 `BANDWIDTH`：模板声明了目标码率则用之（经三维度归一化，不高于源码率；见 §5.4）；CRF 模式与只加密流程按高度粗估（仅影响播放器起播选档提示，不影响编码）；
 - 加密档位的子清单里 `EXT-X-KEY` 的 URI 是转码期**占位**，分发端改写清单时整体替换为带签名 token 的密钥 URL（ADR-0006 §3）。

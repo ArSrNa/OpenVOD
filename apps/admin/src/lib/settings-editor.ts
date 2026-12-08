@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { getDb } from "@openvod/db";
+import { SETTING_KEYS } from "@openvod/shared";
 import { SETTINGS_GROUPS, type SettingsGroup, type SettingsEditorResponse } from "./settings-fields";
 import { bustCache, isSecretSetting, normalizeSettingValue, settingFallback, SettingsError, wrapSecretValue } from "./settings";
 
@@ -28,8 +29,50 @@ export function settingsGroup(raw: unknown): SettingsGroup {
   return raw as SettingsGroup;
 }
 
+// 任务设置的「转码推送模式」是一个复合字段（ADR-0029）：
+//   resident / http / invoked → worker_mode=<value> + transcode_executor=worker
+//   local                    → transcode_executor=admin（worker_mode 保持原值）
+// 页面只看到 transcode_mode；revision 必须把两个真实键都算进去，否则底层改动不会被并发检测发现。
+const TRANSCODE_MODE_KEY = "transcode_mode";
+const TRANSCODE_MODE_CHOICES = ["resident", "http", "invoked", "local"] as const;
+
+function fieldKeys(group: SettingsGroup): Set<string> {
+  const keys = new Set(SETTINGS_GROUPS[group].fields.map((f) => f.key));
+  if (keys.has(TRANSCODE_MODE_KEY)) {
+    keys.add(SETTING_KEYS.workerMode);
+    keys.add(SETTING_KEYS.transcodeExecutor);
+  }
+  return keys;
+}
+
+function effectiveValue(key: string, stored: Map<string, string>, env: SettingsEditorDeps["env"]): string {
+  return stored.get(key) ?? settingFallback(key, env).value;
+}
+
+function transcodeModeView(
+  stored: Map<string, string>,
+  env: SettingsEditorDeps["env"],
+): { value: string; source: "db" | "env" | "default"; overridden: boolean } {
+  const executor = effectiveValue(SETTING_KEYS.transcodeExecutor, stored, env);
+  const driverKey = executor === "admin" ? SETTING_KEYS.transcodeExecutor : SETTING_KEYS.workerMode;
+  const raw = effectiveValue(driverKey, stored, env).toLowerCase();
+  const value = executor === "admin" ? "local" : TRANSCODE_MODE_CHOICES.includes(raw as (typeof TRANSCODE_MODE_CHOICES)[number]) && raw !== "local" ? raw : "resident";
+  return {
+    value,
+    source: stored.has(driverKey) ? "db" : settingFallback(driverKey, env).source,
+    overridden: stored.has(SETTING_KEYS.workerMode) || stored.has(SETTING_KEYS.transcodeExecutor),
+  };
+}
+
+/** 把页面上的复合选项展开成真实设置键；空值 = 清除两个底层覆盖，回退 env / 默认值。 */
+function expandTranscodeMode(mode: string): Array<readonly [string, string]> {
+  if (!mode) return [[SETTING_KEYS.transcodeExecutor, ""], [SETTING_KEYS.workerMode, ""]];
+  if (mode === "local") return [[SETTING_KEYS.transcodeExecutor, "admin"]];
+  return [[SETTING_KEYS.transcodeExecutor, "worker"], [SETTING_KEYS.workerMode, mode]];
+}
+
 function revision(group: SettingsGroup, rows: SettingRow[]): string {
-  const keys = new Set<string>(SETTINGS_GROUPS[group].fields.map((f) => f.key));
+  const keys = fieldKeys(group);
   const state = rows.filter((row) => keys.has(row.key)).sort((a, b) => a.key.localeCompare(b.key))
     .map((row) => [row.key, row.value, row.updatedAt.toISOString()]);
   // 包含密钥时哈希的是随机 IV 的密文，绝不哈希/暴露明文口令。
@@ -41,6 +84,13 @@ function view(group: SettingsGroup, rows: SettingRow[], env: SettingsEditorDeps[
   return {
     group, revision: revision(group, rows), restart_required: [],
     fields: SETTINGS_GROUPS[group].fields.map((field) => {
+      if (field.key === TRANSCODE_MODE_KEY) {
+        const virtual = transcodeModeView(stored, env);
+        return {
+          key: field.key, label: field.label, value: virtual.value, source: virtual.source,
+          secret: false, configured: true, overridden: virtual.overridden,
+        };
+      }
       const fallback = settingFallback(field.key, env);
       const overridden = stored.has(field.key);
       const value = overridden ? stored.get(field.key)! : fallback.value;
@@ -110,10 +160,19 @@ export async function saveSettingsEditor(
   const group = settingsGroup(input.group);
   if (typeof input.revision !== "string" || !/^[a-f0-9]{64}$/.test(input.revision)) throw new SettingsError("bad_request", "缺少有效配置版本，请重新加载页面");
   if (!input.values || typeof input.values !== "object" || Array.isArray(input.values)) throw new SettingsError("bad_request", "values 必须是设置键值对象");
-  const allowed = new Set<string>(SETTINGS_GROUPS[group].fields.map((f) => f.key));
-  const entries = Object.entries(input.values).map(([key, raw]) => {
+  const allowed = fieldKeys(group);
+  const entries = Object.entries(input.values).flatMap(([key, raw]) => {
     if (!allowed.has(key)) throw new SettingsError("bad_request", "包含未登记或不属于当前分组的设置键");
-    return [key, normalizeSettingValue(key, raw)] as const;
+    if (allowed.has(TRANSCODE_MODE_KEY) && (key === SETTING_KEYS.workerMode || key === SETTING_KEYS.transcodeExecutor)) {
+      throw new SettingsError("bad_request", "请通过转码推送模式设置");
+    }
+    if (key !== TRANSCODE_MODE_KEY) return [[key, normalizeSettingValue(key, raw)] as const];
+    if (raw !== null && typeof raw !== "string") throw new SettingsError("bad_request", "转码推送模式必须是字符串");
+    const mode = String(raw ?? "").trim().toLowerCase();
+    if (mode && !(TRANSCODE_MODE_CHOICES as readonly string[]).includes(mode)) {
+      throw new SettingsError("bad_request", "转码推送模式必须是常驻轮询 / HTTP 唤醒 / 异步函数 / 本机转码之一");
+    }
+    return expandTranscodeMode(mode).map(([realKey, value]) => [realKey, normalizeSettingValue(realKey, value)] as const);
   });
   if (!entries.length) throw new SettingsError("bad_request", "没有需要保存的修改");
   try {

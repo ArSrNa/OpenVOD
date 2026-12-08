@@ -1,0 +1,28 @@
+{
+  "name": "@openvod/transcode-runner",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./executor": "./src/executor.ts",
+    "./job-store": "./src/job-store.ts",
+    "./media-store": "./src/media-store.ts",
+    "./media-key-store": "./src/media-key-store.ts",
+    "./media-keys": "./src/media-keys.ts",
+    "./key-files": "./src/key-files.ts",
+    "./source-download": "./src/source-download.ts",
+    "./source-fetch": "./src/source-fetch.ts",
+    "./job-log": "./src/job-log.ts",
+    "./runner": "./src/runner.ts"
+  },
+  "dependencies": {
+    "@openvod/contracts": "workspace:*",
+    "@openvod/crypto": "workspace:*",
+    "@openvod/db": "workspace:*",
+    "@openvod/hooks": "workspace:*",
+    "@openvod/shared": "workspace:*",
+    "@openvod/storage": "workspace:*",
+    "@openvod/transcode": "workspace:*"
+  }
+}

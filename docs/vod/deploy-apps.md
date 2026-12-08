@@ -69,7 +69,9 @@ task image:player     # docker build -f apps/player/Dockerfile -t openvod-player
    「运行环境无法执行 ffprobe」。`apps/admin/Dockerfile` 在 **runtime 阶段** `apt-get install ffmpeg`，
    并在构建期 `ffprobe -version` 自检（缺则构建失败）；构建阶段不需要——`next build` 不探测。
    自建 / 裁剪镜像时要保留 ffprobe，否则上传水印图会退化为「无法解析图片尺寸」。
-7. **player 镜像不需要 Prisma / openssl，也不接受构建期地址内联**（2026-10-13，spec.md §11.8）：
+7. **admin 镜像含三个水印字体文件**（ADR-0029）：`fonts-noto-cjk` 整包约 90MB，admin Dockerfile 用临时 stage 装包后只复制 `NotoSansCJK-Regular.ttc` / `NotoSansCJK-Bold.ttc` / `NotoSerifCJK-Regular.ttc` 到 runtime（约 65MB）。缺字体时 `drawtext` 静默回退，中文水印变豆腐块且任务仍报成功。
+8. **admin 用 Next standalone 产物**（2026-12-09）：`output: "standalone"` + `outputFileTracingRoot` 指向仓库根；runtime 只复制 standalone、static、public、字体、Bun 和 Prisma CLI，不再复制整个 build 工作区。`/setup` 建表仍需 Prisma CLI，单独装到 `/app/prisma-cli/node_modules`，并在 `packages/db/node_modules` 留 `prisma` / `@prisma` 软链给 `prisma.config.ts` 解析。实测镜像 4.02GB → 1.77GB。Bun 运行时保留，Hook 的 BUN 脚本依赖它。
+9. **player 镜像不需要 Prisma / openssl，也不接受构建期地址内联**（2026-10-13，spec.md §11.8）：
    player 不 import `packages/db` → Dockerfile 省去两份客户端生成（对比第 1 条）；**2026-11-12 起**浏览器不再直连分发端
    （spec.md §11.9：`/api/delivery/**` 同源代理），只需在服务端配 `DELIVERY_BASE_URL`（容器网络视角）——
    镜像一次构建跨环境部署、改 env 即生效，且不必再对齐「浏览器视角地址」
@@ -159,6 +161,7 @@ CNB 云原生开发环境实测要点（2026-09-22）：
   `generateMediaKey` 会产出两把不同 CEK，只有最后落库的那把能解密，另一套产物永久不可解
   （ADR-0006 §4.2）。多实例横向扩展属演进项。
 - **worker 禁止上任何函数**（P0，ADR-0003/0008）：镜像体积、执行时长、可写层三重撞墙。
+- **admin 本地转码模式（ADR-0029）只适用于常驻容器**：`transcode_executor=admin` 时停掉 Worker，且只保留一个 admin 实例串行执行；compose 给 admin 挂 `.run/admin-jobs`（容器路径 `/var/lib/openvod/jobs`）。与 Worker 同时跑会引发同媒资多模板的 CEK 竞争。
 - 两进程共享一库一桶；**迁移只能由 `packages/db` 执行**，且必须 expand-contract 向后兼容（ADR-0011 约束 1）。
   空库首次打开管理端时由 admin 自动建表（ADR-0028：MySQL `migrate deploy` / SQLite `db push`，日志在 `/setup` 页可见）；
   自动初始化失败（账号无 DDL 权限等）时，仍需进容器手工执行 `packages/db` 的迁移命令。

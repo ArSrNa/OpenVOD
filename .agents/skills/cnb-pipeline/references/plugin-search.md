@@ -3,11 +3,11 @@
 CNB 插件即「封装好的 Docker 镜像 + `settings` 参数接口」，能覆盖绝大多数 CI/CD 场景。
 本文件是配置工作流程第 3 步「插件任务」的展开：**先搜市场插件，再按插件 README 生成 `image` + `settings`**。
 
-> 下方 URL 中的 `${CNB_WEB_PROTOCOL:-https}`、`${CNB_WEB_HOST:-cnb.cool}` 为环境变量，使用前先 `echo` 获取实际值再拼接。
+> 下方市场数据源 URL 里的 `${CNB_WEB_PROTOCOL:-https}`、`${CNB_WEB_HOST:-cnb.cool}` 为环境变量，使用前先 `echo` 取实际值再拼接。
 
-## 何时必须搜插件
+## 何时搜插件
 
-以下场景**必须先搜索插件市场**，不要直接手写脚本：
+以下场景**先搜索插件市场**，脚本留给市场无对应插件的场景：
 
 - **消息通知**：向 IM 群聊或 Webhook 推送构建状态、结果通知
 - **代码质量**：lint、格式化、AI 评审，或检查 commit/PR 规范
@@ -19,15 +19,13 @@ CNB 插件即「封装好的 Docker 镜像 + `settings` 参数接口」，能覆
 - **文件与存储**：上传/下载 COS 文件、替换环境变量
 - **微信小程序 CI**：微信小程序 CI 构建上传
 
-> **核心规则**：用插件 `image` + `settings` 生成配置。
-> 仅确认无匹配插件或需求极简时，才 fallback 到 script 手写方案。
-> **用法必须查证**：插件具体用法（`settings` 参数名、类型、必填性）以插件 README 为准，**禁止凭记忆生成**——同名插件不同版本参数可能不同，凭记忆极易编错。
-
 ## 插件任务 vs 脚本任务
 
-流水线 `Job` 分脚本任务、插件任务、内置任务三类（内置任务见 `builtin-tasks.md`）。插件任务与脚本任务按官方文档 `/zh/build/script-vs-plugin.md` 判断：
+流水线 `Job` 分脚本任务、插件任务、内置任务三类（内置任务见 `builtin-tasks.md`）。
+**先判有没有「需要边执行边决策」的部分**：有 → `npc:go`（见 `npc-tasks.md`），别拿脚本或插件硬凑；
+判据能写死再看下面插件 vs 脚本。插件任务与脚本任务按官方文档「脚本任务与插件任务」判断：
 
-| 场景 | 推荐 | 原因 |
+| 场景 | 推荐 | 依据 |
 |------|------|------|
 | 消息通知（企微/飞书/钉钉等） | 插件任务 | 功能内聚，配置简单 |
 | 通用 CI/CD 操作（发布、部署） | 插件任务 | 市场有成熟方案 |
@@ -37,13 +35,13 @@ CNB 插件即「封装好的 Docker 镜像 + `settings` 参数接口」，能覆
 | 自定义业务逻辑 | 脚本任务 | 需完全控制执行流程 |
 | 与业务强相关 | 脚本任务 | 不适合复用 |
 
-**快速判断**：有现成插件满足需求 → 插件任务；需灵活执行自定义命令 → 脚本任务；功能可复用分享 → 插件任务。
-
 **两者核心区别**：
 - **执行方式**：脚本任务用 `script`/`commands`；插件任务运行镜像内置 `ENTRYPOINT`
-- **参数传递**：脚本任务用 `env`/`imports`；插件任务用 `settings`（自动转 `PLUGIN_*` 大写前缀传入容器）
-- **自定义环境变量**：插件任务**不传递** `env`/`imports` 变量，须在 `settings`/`args` 中用 `$VAR` 引用（详见下方「生成配置」）
+- **参数通道**：脚本任务用 `env`/`imports`；插件任务用 `settings`（自动转 `PLUGIN_*` 大写前缀传入容器）
+- **变量显式引用**：插件任务**不传递** `env`/`imports` 变量，须在 `settings`/`args` 中用 `$VAR` 引用（详见下方「生成配置」）
 - **复用性**：脚本任务与业务强相关；插件任务可分享到插件市场
+
+插件具体用法（`settings` 参数名、类型、必填性）以插件 README 为准现取——同名插件不同版本参数可能不同。
 
 ## 模式判定
 
@@ -110,7 +108,7 @@ URL: ${CNB_WEB_PROTOCOL:-https}://${CNB_WEB_HOST:-cnb.cool}/cnb/plugins/market/-
 
 ### 3. 推荐确认
 
-向用户展示 Top 3-5 匹配结果：
+向用户展示 Top 3-5 匹配结果，让用户从候选中挑一个：
 
 ```
 找到以下匹配插件：
@@ -138,7 +136,7 @@ URL: <插件 readme URL>
 ```
 
 > `plugins.json` 中每个条目已包含 `readme` 字段，直接指向市场仓库中缓存的 README.md raw 地址。
-> 插件 README 建议包含参数表和使用示例，方便精准提取；编写建议见文末「插件 README 编写建议」。
+> 插件 README 的编写建议见文末「插件 README 编写建议」。
 >
 > **README 缺失或信息不足时**，依次回退：`source` 源码仓库 README → Docker Hub 镜像页（`images` 字段）→ 用 `cnb-docs` skill 查官方文档。仍无法确认参数时，如实告知用户，只给带占位符的示例配置并注明需查证。
 
@@ -153,14 +151,14 @@ URL: <插件 readme URL>
   - `https://hub.docker.com/repository/docker/<org>/<name>/tags` → `<org>/<name>`
   - `docker.cnb.cool/.../<name>` → 完整路径
   - 其他格式以 `images` 值中能识别的镜像标识为准，不确定时查看插件 README 确认
-  - 如需固定版本可在镜像名后加 `:<版本>`（如 `tencentcom/npm:1.2.3`），规避镜像升级导致的兼容性风险
-- `settings` — 按文档参数表填写，**参数名保持小写**（CI 自动转为 `PLUGIN_` + 大写前缀传入插件；编写时无需关心此转换）
+  - 需要固定版本时在镜像名后加 `:<版本>`（如 `tencentcom/npm:1.2.3`）
+- `settings` — 按文档参数表填写，**参数名保持小写**（CI 自动转 `PLUGIN_` + 大写前缀，编写时不处理这层转换）
 - `args` — 插件支持命令行参数时可用 `args:` 数组传递（追加到 ENTRYPOINT，等同 `docker run <image> <args...>`）。
   - 大部分 CNB 插件优先用 `settings`
 - **变量引用机制（核心）**：`env` 声明的变量**不会直接传入**插件，须在 `settings` 或 `args` 中用 `$VAR` 引用。
   - `settings` 即参数白名单
   - 系统内置变量（如 `CNB_REPO_SLUG`）始终传入
-- **环境变量声明**：敏感信息用 `env` 内联声明，`$VAR` 的 `VAR` 必须是 `env` 中声明的真实变量名
+- **环境变量声明**：敏感信息用 `env` 内联声明，`$VAR` 的 `VAR` 取 `env` 中声明的真实变量名
 
 **配置模板**：
 
@@ -174,85 +172,50 @@ main:
         - name: <任务名>
           image: <镜像名>    # 不带 tag 使用 latest
           settings:
-            <参数>: <值>
-            <参数>: $MY_TOKEN   # MY_TOKEN 必须是上方 env 中声明的变量名
+            <参数B>: <值>
+            <参数C>: $MY_TOKEN   # MY_TOKEN 来自上方 env 中声明的变量名
 ```
 
 ### 6. 集成与校验
 
 生成配置后：
 
-- 若用户上下文已有 `.cnb.yml` → 定位到目标 Stage 位置，合并配置
-- 若是独立查询 → 给出完整的 Stage/Job YAML 片段
-- **校验（必须）**：生成完整 `.cnb.yml` 后，按 `SKILL.md`「校验命令」用 `validator/validate.js` 验证，不通过则修复
+- **有则合并**：用户上下文已有 `.cnb.yml` → 定位到目标 Stage 位置，合并配置
+- **无则给片段**：独立查询 → 给出完整的 Stage/Job YAML 片段
+- **配置必核**：生成完整 `.cnb.yml` 后，按 `SKILL.md`「对照文档核对」逐项核对官方文档，不符则修正
 - 提醒用户：敏感信息用 `env` 内联声明、镜像默认 `latest`（详见上方「生成配置」）
 
-> **通知类插件放置位置**：失败通知放 `failStages`，成功通知放 `stages` 最后一个任务，勿把"仅成功才发的通知"放 `endStages`（详见 `SKILL.md`「Stage 执行语义」）。
+> **通知类插件放置位置**见 `SKILL.md`「Stage 执行语义」：失败通知放 `failStages`，成功通知放 `stages` 末尾。
 
-## 常见场景速查
+## 常见场景怎么找插件
 
-以下为高频需求与推荐插件的快速参考（**基于当前市场快照，完整列表以 `plugins.json` 为准**）：
+**不做市场快照**。按场景走上面的搜索工作流程，从 `plugins.json` 里现搜现选：
 
-**通知**
-- 发企业微信通知 → wecom-message（`tencentcom/wecom-message`）
-- 发飞书通知 → feishu-message（`tencentcom/feishu-message`）
-- 发钉钉通知 → dingtalk-bot-msg（`tencentcom/dingtalk-bot-msg`）
-- Webhook 通知 → webhook（`cnbcool/webhook`）
+- **通知**：企业微信 / 飞书 / 钉钉群机器人、Webhook 推送
+- **代码质量**：AI 代码评审、commit 与 PR 标题规范、PR 变更量限制、lint
+- **构建与发布**：npm / Maven / Gradle 发布、changelog、语义化发布、多架构镜像合并、小程序 CI
+- **部署**：容器平台、Serverless、静态站点、kubectl / SSH / Terraform / Kaniko
+- **Git 协作**：自动打 tag、创建 PR、删除分支
+- **文件与工具**：COS 上传下载、环境变量替换
 
-**代码质量**
-- AI 代码评审 → code-review（`cnbcool/code-review`）
-- Commit 规范检查 → commitlint（`cnbcool/commitlint`）
-- PR 标题规范检查 → git-pr-title-lint（`cnbcool/git-pr-title-lint`）
-- PR 变更量检查 → git-pr-limit（`cnbcool/git-pr-limit`）
+> 场景描述里带平台词（`TKE`、`EdgeOne Pages`、`SCF`、`COS`、`TSF`、`CDN`）时直接拿来当搜索关键词。
+> 平台级总览（官方 vs 社区插件、插件能做什么）交给 `cnb-docs` 现查官方插件文档。
 
-**构建与发布**
-- 发布 npm 包 → npm（`tencentcom/npm`）
-- Maven 构建 → maven（`tencentcom/maven`）
-- Gradle 构建 → gradle（`tencentcom/gradle`）
-- 生成 changelog → changelog（`cnbcool/changelog`）
-- Semantic Release → semantic-release（`tencentcom/semantic-release`）
-- 多架构镜像合并 → manifest（`cnbcool/manifest`）
-- 微信小程序 CI → miniprogram-ci（`tencentcom/miniprogram-ci`）
+## 无匹配时怎么办
 
-**部署**
-- 部署到 TKE → deploy-to-tke（`tencentcom/deploy-to-tke`）
-- 部署到 SCF → scf（`tencentcom/tencentyun-scf`）
-- 部署 EdgeOne Pages → deploy-eopages（`tencentcom/deploy-eopages`）
-- Kaniko 构建镜像 → kaniko（`banzaicloud/drone-kaniko`）
-- kubectl 操作 → kubectl（`alpine/kubectl`）
-- Terraform 部署 → terraform（`jmccann/drone-terraform`）
-
-**Git & 协作**
-- 自动打 tag → git-auto-tag（`cnbcool/git-auto-tag`）
-- 创建 PR → create-pr（`cnbcool/create-pr`）
-- SSH 远程执行 → ssh（`cnbcool/ssh`）
-
-**文件与工具**
-- 上传下载 COS → coscli（`tencentcom/coscli`）
-- 环境变量替换 → envsubst（`tencentcom/envsubst`）
-
-> **注**：open-source 类插件多为命令行工具镜像，使用时**可能需配合 `args:`** 传参（参考上方「生成配置」）。完整列表走[搜索工作流程](#搜索工作流程)。
-
-## 约束速查
-
-### 配置
-- 镜像默认不带 tag（即 `latest`）；如需规避升级风险可追加 `:<版本>` 固定版本
-- `settings` 即参数白名单：`env` 声明的变量须在 `settings` 中 `$VAR` 引用才能传入插件
-- 通知类插件放置位置见上方「集成与校验」
-
-### 无匹配时
-- 如实告知，插件即 Docker 镜像，可引导用户：
+- 如实告知，插件即 Docker 镜像，引导用户：
   - 去 Docker Hub 等镜像源找满足需求的镜像，直接在流水线中作插件使用
-  - 自行编写插件：插件写法规范见官方文档 `${CNB_WEB_PROTOCOL:-https}://docs.${CNB_WEB_HOST:-cnb.cool}/zh/build/create-plugin.md`（参数设计、Dockerfile、导出变量、发布流程）
-  - 贡献到市场：官方文档 `${CNB_WEB_PROTOCOL:-https}://docs.${CNB_WEB_HOST:-cnb.cool}/zh/build/contribute-plugin.md`，市场入口 `${CNB_WEB_PROTOCOL:-https}://${CNB_WEB_HOST:-cnb.cool}/cnb/plugins/market?tabValue=CONTRIBUTING-ov-file`
+  - 自行编写插件（参数设计、Dockerfile、导出变量、发布流程）、贡献到市场：用 `cnb-docs` 查官方插件制作与贡献文档
+  - 市场入口：`${CNB_WEB_PROTOCOL:-https}://${CNB_WEB_HOST:-cnb.cool}/cnb/plugins/market?tabValue=CONTRIBUTING-ov-file`
 
-### 与 cnb-docs 的分工
-- 平台级插件知识（插件市场总览 `/zh/plugins.md`、任务类型区别 `/zh/build/script-vs-plugin.md`、插件制作与贡献规范）用 `cnb-docs` 查官方文档
-- 单个插件的 `settings` 参数以插件 README 为准，由本流程直接读取
+### 谁说了算
+
+- **平台级插件知识**（插件市场总览、脚本任务与插件任务该选哪个、插件制作与贡献规范）→ 用 `cnb-docs` 查官方文档
+- **单个插件的 `settings` 参数** → 以插件 README 为准，由本流程直接读取
 
 ## 插件 README 编写建议
 
-可控插件建议在 README.md 中包含以下内容，以便精确提取配置信息：
+插件 README.md 包含以下内容：
 
 ### 参数表（核心）
 
@@ -264,7 +227,7 @@ main:
 - `content`（string，必填）：消息内容
 ```
 
-### 配置示例（必须有）
+### 配置示例
 
 ```yaml
 # .cnb.yml 中使用（env 内联声明敏感变量）
@@ -283,5 +246,5 @@ main:
 
 ### 要点
 
-- **参数表五项齐全**：便于直接解析并生成对应 `settings` 配置
+- **参数表五项齐全**：参数名、类型、必填性与默认值、含义、示例一项不缺
 - **配置示例可直接使用**：环境变量引用用 `$VAR` 占位，敏感信息用 `env` 内联声明

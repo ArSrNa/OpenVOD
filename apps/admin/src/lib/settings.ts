@@ -273,6 +273,10 @@ const PLAIN_META: Record<string, { env?: string; validate: Validator } | undefin
   [SETTING_KEYS.workerNotifyUrl]: { env: "WORKER_NOTIFY_URL", validate: urlValidator("worker 唤醒地址") },
   [SETTING_KEYS.workerLeaseMs]: { env: "WORKER_LEASE_MS", validate: intValidator("worker lease", 5000, 3600000) },
   [SETTING_KEYS.workerMaxAttempts]: { env: "WORKER_MAX_ATTEMPTS", validate: intValidator("worker 最大尝试", 1, 20) },
+  [SETTING_KEYS.transcodeExecutor]: {
+    env: "TRANSCODE_EXECUTOR",
+    validate: enumValidator("转码执行方", ["worker", "admin"]),
+  },
   [SETTING_KEYS.adminBaseUrl]: { env: "ADMIN_BASE_URL", validate: urlValidator("管理端基址") },
   [SETTING_KEYS.adminTrustedOrigins]: { env: "ADMIN_TRUSTED_ORIGINS", validate: trustedOriginsValidator() },
   [SETTING_KEYS.adminSessionTtlSec]: {

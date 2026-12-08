@@ -156,6 +156,7 @@ function findDbPackageDir(): string | null {
 function resolvePrismaCli(dbDir: string): string | null {
   const candidates = [
     join(dbDir, "node_modules", "prisma", "build", "index.js"),
+    join(dbDir, "..", "..", "prisma-cli", "node_modules", "prisma", "build", "index.js"),
     join(dbDir, "..", "..", "node_modules", "prisma", "build", "index.js"),
   ];
   return candidates.find((p) => existsSync(p)) ?? null;

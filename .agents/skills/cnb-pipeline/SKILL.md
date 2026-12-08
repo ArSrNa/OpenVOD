@@ -1,192 +1,152 @@
 ---
 name: cnb-pipeline
-description: 编写、修改、审查 .cnb.yml 流水线配置，诊断构建失败原因并优化性能
+description: 编写、修改、审查 .cnb.yml，诊断构建失败并优化性能，分析长日志与 NPC 推理轨迹
 ---
 
 # CNB 流水线配置与诊断
 
-> 文档 URL 中的 `${CNB_WEB_PROTOCOL:-https}`、`${CNB_WEB_HOST:-cnb.cool}` 为环境变量。
-> 使用前先 `echo` 获取实际值。
+> 项目有 `.cnb.yml` 既有约定、`CONTRIBUTING` 或其它明确说明时，一律以项目规定为准。
+
+## 事实来源（重要）
+
+**平台知识现查官方文档**。字段名、内置任务参数、事件适用性、变量清单、构建节点规格、插件用法，
+一律用 `cnb-docs` skill 现查。
+
+**判据留主干；模式、语法、插件、诊断的操作细节放 `references/` 按需读**，「模式判定」一节列每册的读取时机。
+
+- **先看后写**：写 `.cnb.yml` 前先查文档，字段和事件名以文档原文为据。
+- **以文档为准**：配置与本文不符时信文档。发现本文或分册与文档对不上，**回报给用户**，
+  不动手改（改不改、改哪几份由用户定）。
+- **取值都是占位**：文中镜像名、架构标签、插件名、内置任务参数都是示意，不是约定，
+  落笔前按文档取实际值。
 
 ## 模式判定
 
-根据用户意图选择工作模式：
+按触发条件定位该走哪条流程、该读哪一册；主干只留判据，操作细节都在分册里。
 
-- **配置模式**（写/改流水线）→ 走「配置工作流程」
-- **插件任务模式**（搜索插件市场 / 生成插件任务配置）→ 走「配置工作流程」第 3 步，读取 `references/plugin-search.md`
-- **诊断模式**（失败/报错/慢/优化）→ 走「诊断工作流程」
-- **构建节点模式**（选择/调度/接入后的自托管 Runner 配置与排查）→ 读取 `references/self-hosted-runner.md`
+- **写/改流水线** → 「配置工作流程」（主干）
+- **这一步该用什么任务（脚本 / 插件 / 内置 / NPC）** → 「任务选型」（主干）→ `references/npc-tasks.md`
+- **定时任务（crontab）配置与排查** → `references/crontab.md`（分支限定、同步机制、负责人、触发管控）
+- **失败/报错/慢/优化** → 「诊断工作流程」（主干）→ `references/diagnose-guide.md`
+- **耗时分析 / NPC 推理轨迹**（"时间花在哪 / 轨迹是否合理 / 有没有跑歪"，CI 日志 / 会话日志 / 慢命令）→ `references/log-duration-analysis.md`
+  - 耗时取 `duration`、命令间隔按残差单列
+  - 输出轨迹要素与可视化；先判合理性再归因，给出「合理 / 跑歪」结论
+  - 有模型轮次时给三层占比
+- **选节点/调度/自托管 Runner 配置与排查** → 「自托管构建机」（主干）→ `references/self-hosted-runner.md`
+- **写 `type` 内置任务** → `references/builtin-tasks.md`
+- **要 AI 干活 / 配 NPC 事件 / 写 `npc:go` / 审查·诊断·总结·判断类步骤** → `references/npc-tasks.md`
+- **写 `env`/`imports`/`exports`/变量取值** → `references/env-variables.md`
+- **字段易错点、结构骨架、三链语义取值** → `references/syntax-reference.md`
+- **搜插件市场、生成插件任务配置** → `references/plugin-search.md`
+- **复用、多模块编排、套现成模式** → `references/best-practices.md`
+
+分册按需读：落到对应那一步再读；简单流水线直接套骨架。
+
+## 任务选型（写每个 Job 前先判）
+
+**判据能预先写死 → 脚本；要看了才知道 → `npc:go`。**
+
+入口是人的（Issue / PR 里提需求、问问题、要审查、要改代码）→ 不写业务脚本，配 NPC 事件 + `npc:go`，
+角色定义放 `.cnb/settings.yml`，并默认异步：让人在评论区慢慢干，别塞进 `push` / `crontab` 同步跑。
+平台内置任务、插件市场能解决的不上 NPC；无人值守、下游要接结果、批量跑这类才把 `npc:go`
+放进流水线同步执行（给足 `timeout`）。
+
+混合编排是常态：脚本做确定性部分，`npc:go` 做决策部分，别揉进一个长 `script`。
+
+完整决策树、同步/异步对照、反模式表、何时不该用 NPC、三种入口写法、权限与安全红线，全在
+`references/npc-tasks.md`，不在这里重写。
 
 ## 配置工作流程
 
-1. **了解需求** -- 明确触发分支、事件、构建语言/环境、构建步骤、特殊需求。信息充足可直接生成。
-2. **查看现有配置** -- 修改场景下先读取 `.cnb.yml` 和 `.ci/` 目录。
-3. **插件任务先搜插件** -- 需要插件任务（`image` + `settings`）时，读取 `references/plugin-search.md`：搜索插件市场 → 读取插件 README → 生成配置片段（`settings` 参数以插件 README 为准，**禁止凭记忆生成**）；平台级插件知识（任务类型选择、插件制作规范、市场总览）需要时通过 `cnb-docs` 查询官方文档。
-4. **按需加载文档** -- 语法细节不确定时，读取本 skill 的 `references/` 子目录对应参考文件；也可拼接在线文档 URL 获取文档。
-5. **生成配置** -- 按下方「结构骨架」生成完整可运行的配置。
-6. **校验（必须）** -- 每次生成/修改 `.cnb.yml` 或 `.cnb/web_trigger.yml` 后必须校验通过才能展示给用户。
-7. **解释配置** -- 简要说明关键部分。
+按序执行（前四步**先看后写**，第五步**落笔**，第六步**对照文档核对**）：
 
-### 校验命令
+1. **先问需求** — 明确触发分支、事件、构建语言/环境、构建步骤、特殊需求。信息充足可直接生成。
+   需求里带「审查 / 诊断 / 总结 / 判断 / 让 AI 看看」这类语义时，逐 Job 先走一遍「任务选型」。
+2. **先读现状** — 修改场景下先读 `.cnb.yml` 与 `.ci/` 目录。
+3. **查文档** — 事件名、字段、变量、节点规格这类平台事实，先让 `cnb-docs` 现查官方文档，
+   **拿不准就查，写之前先有文档原文**。
+4. **插件查证** — 需要插件任务（`image` + `settings`）时按 `references/plugin-search.md` 走：
+   搜索插件市场 → 读插件 README → 生成配置片段，`settings` 参数以插件 README 为准现取。
+5. **套骨架生成** — 按 `references/syntax-reference.md`「结构骨架」生成完整可运行的配置。
+6. **对照文档核对** — 每次生成/修改后，逐项拿官方文档核对一遍（见下）。
+7. **解释要点** — 简要说明关键部分。
 
-> 校验脚本位于本 skill 的 `validator/` 子目录，执行时需用本 skill base directory 的绝对路径。
+### 对照文档核对
 
-```bash
-cd ${SKILL_BASE}/validator && [ -d node_modules ] || npm install
-node ${SKILL_BASE}/validator/validate.js <yml-file-path>
-```
+核对一律走官方文档，不靠本地校验脚本。
 
-`${SKILL_BASE}` 为本 skill 的绝对路径，`<yml-file-path>` 为待校验文件路径，脚本按文件名自动识别校验类型：
+生成/改完后按下表逐项核对，**每一条都要有文档出处**：
 
-- `.cnb.yml`（流水线配置）→ `YAML 语法` → `语义校验` → `Schema`，三项均通过才算有效。
-- `.cnb/web_trigger.yml`（Web 触发器）→ `YAML 语法` → `目录约束`（必须位于 `.cnb/` 下）→ `Schema`。
-  不走语义规则；未配置时自动跳过。
+| 核对项 | 怎么核 |
+|---|---|
+| 结构 | 字段名、层级、缩进是否与官方语法手册一致（`.cnb.yml` 用空格缩进） |
+| 事件 | 触发事件名是否存在、是否适用该内置任务（查任务页「适用事件」小节） |
+| 变量 | 内置变量名拼写、在哪个事件/阶段才有值（查环境变量文档） |
+| 插件 | `settings` 参数名、必填性是否与插件 README 一致 |
+| 骨架 | 与 `references/syntax-reference.md`「结构骨架」逐字段比对，含 `version`/`main` 等结构字段 |
 
-`--refresh` 可强制更新 Schema 缓存。
+核对不过时按失败的那一环回查：
 
-### 校验失败处理
+1. **语法问题** → YAML 缩进用空格、引号、特殊字符转义
+2. **语义问题** → 字段/变量/事件的语义回官方文档核对原文，再读对应分册
+3. **Schema 问题** → 字段名拼写、类型、必填项，对照官方语法手册
 
-校验不通过时按以下流程修复：
-
-1. **YAML 语法错误** → 检查缩进（必须空格）、引号、特殊字符转义
-2. **语义校验错误** → 按下方「校验规则」逐项排查，参考对应 references 文档
-3. **Schema 校验错误** → 检查字段名拼写、类型、必填项，参考 `references/syntax-reference.md`
+> 分册里的规则表按写作参考使用，**与文档不一致时以文档为准**，把差异回报给用户。
 
 ## 诊断工作流程
 
-> 详细流程见 `references/diagnose-guide.md`。
+两种模式：**🔧 失败诊断**（根因分析 + 修复）｜**⚡ 性能优化**（瓶颈分析 + 加速）。
+失败 + 慢并存时，先诊断失败，再附耗时分析。依赖 `cnb-api` 查构建状态、下载日志。
 
-1. **确定构建 sn**（可选）-- 默认不传，CLI 自动解析；需指定时从 `cnb pulls check-status` 的 `target_url` 末段取。
-2. **获取数据**：
-   - 失败诊断：`cnb pulls get-ci-logs`（自动定位失败构建；也可加 `--sn` 指定）
-   - 性能优化：通过 `cnb build --help` / `cnb pulls --help` 探索可用命令，获取 Stage 耗时与慢 Stage 日志
-3. **分析并输出报告** -- 判定失败类型或耗时瓶颈，给出修复/优化建议。配置相关问题结合 references 分析。
-4. **自我进化** -- 诊断发现项目可改进项时，直接完善项目中已有 skill 的内容并随 PR 提交；skill 不存在时新建。
-5. **修复后禁止轮询** -- 修复 CI 报错并推送后，**立即结束，禁止轮询/等待 CI 状态**；CI 失败时平台自动唤起 NPC 继续处理。
+1. **取数据** — 失败诊断用 `cnb pulls get-ci-logs`（自动定位失败构建，可用 `--sn` 指定）；
+   性能优化先取 Stage 耗时与慢 Stage 日志（如 `cnb pulls get-ci-timing`）。
+   需指定构建号时，取 `cnb pulls check-status` 的 `target_url` 末段作为 `--sn`，
+   也可从构建链接的 `/-/build/logs/{sn}` 片段取，或 `cnb build get-build-logs` 查历史构建。
+   只有构建链接、没有 PR 时 `pulls get-ci-logs` 用不了，走 `build get-build-status` → `build get-build-stage`；
+   单段日志被平台截断（102400 上限）时用 `build build-runner-download-log` 取全量。
+2. **先判后修** — 判定失败类型或耗时瓶颈，给出修复/优化建议；配置相关问题查 `cnb-docs` 对应文档后分析。
+   判定口径、报告模板与注意事项见 `references/diagnose-guide.md`。
+3. **顺手沉淀** — 诊断发现可改进项时，只完善与本次失败直接相关的现有 skill，且须用户明确要求；
+   项目里已有该 skill 不等于自动授权。不新建、不跨主题扩张，新建 skill 单独走任务。
+4. **推送即收工** — 修复 CI 报错并推送后**立即结束**（口径见「约束速查 → 收工」）。
 
----
-
-## 结构骨架
-
-配置层级：**分支 → 事件 → Pipeline → Stage → Job**
-
-```yaml
-<branch>:                          # main / "feature/*" / "$"(兜底)
-  <event>:                         # push / pull_request / tag_push / ...
-    - name: <pipeline-name>
-      # runner:                    # 可选，默认 8 核 16G；低负载用 1/2/4，高负载/OOM 用 16/32
-      #   cpus: 8
-      #   namespace: group         # 自托管构建机：必须与 tags 同时配置（详见 references/self-hosted-runner.md）
-      #   tags: [mac, arm64]
-      docker:
-        image: node:20             # 或 build (Dockerfile) 或 devcontainer
-      services:
-        - docker                   # Docker-in-Docker
-      env:
-        KEY: value
-      imports:
-        - https://cnb.cool/<org>/<secret-repo>/-/blob/main/secrets.yml
-      stages:
-        - name: step1
-          script: echo hello       # 脚本任务
-        - name: step2
-          type: cnb:trigger        # 内置任务
-          options: { ... }
-        - name: step3
-          image: plugins/docker    # 插件任务
-          settings: { ... }
-      failStages: [...]            # stages 失败时执行
-      endStages: [...]             # prepare 成功后，无论 stages 成功或失败均执行
-```
-
-### Stage 执行语义
-
-- **`stages`**：正常顺序执行，**任一失败则中断**，跳转到 `failStages`。**影响流水线状态**。典型用途：构建、测试、部署。
-- **`failStages`**：**仅当 `stages` 有失败时**执行。**影响流水线状态**。典型用途：发失败通知、回滚、清理。
-- **`endStages`**：`prepare` 成功后，**无论 `stages` 成败均执行**（在 `stages`/`failStages` 之后）。
-  - **不影响最终状态**。典型用途：清理临时文件、归档日志。
-
-> **常见误区 — 成功/失败通知的正确放置**：
-> 若需区分成功和失败发送不同消息：
-> - **失败通知** → 放 `failStages`
-> - **成功通知** → 放 `stages` **最后一个任务**（前面全部成功才会到达这里）
-> - **不要**把"仅成功时才发的通知"放 `endStages`——失败时它也会执行，用户会同时收到红绿两条通知
-
-> **详细语法**：触发事件、Pipeline/Stage/Job 字段、变量替换、include/!reference、数据卷等见 `references/syntax-reference.md`。
-> **内置变量**：常用变量速查见下方，完整 82 个变量列表见 `references/env-variables.md`。
-> **内置任务**：所有内置任务类型、参数、支持的事件见 `references/builtin-tasks.md`。
-
-### 常用内置变量（速查）
-
-- `CNB_BRANCH`：分支/Tag 名
-- `CNB_COMMIT` / `CNB_COMMIT_SHORT`：Commit SHA
-- `CNB_REPO_SLUG`：仓库路径
-- `CNB_BUILD_ID`：构建 ID
-- `CNB_TOKEN`：构建凭证（PR 事件权限受限）
-- `CNB_EVENT`：事件名
-- `CNB_PULL_REQUEST_IID`：PR 编号
-- `CNB_PIPELINE_KEY`：流水线 key（对象形式为 key 名如 `frontend`，数组形式为自动索引如 `pipeline-0`）
-- `CNB_PIPELINE_NAME`：当前流水线的 `name` 字段（未声明时为空）；按 key 关联配置时优先用 `CNB_PIPELINE_KEY`
-- `CNB_BUILD_JOB_NAME`：当前 Job 的 key 名
-- `CNB_PIPELINE_STATUS`：流水线构建状态（`success`/`error`/`cancel`），可在 endStages 中使用
-- `CNB_BUILD_FAILED_MSG`：构建失败错误信息，可在 failStages 中使用
-- `CNB_TOKEN_USER_NAME`：固定为 `cnb`，配合 `CNB_TOKEN` 用于制品库登录
-- `CNB_DOCKER_REGISTRY`：制品库 Docker 源地址
-- `CNB_BUILD_WORKSPACE`：工作空间根目录
-- `CNB_COMMITTER`：提交者用户名
-
-> **重要**：`CNB_` 前缀为系统保留，禁止自定义同名变量，引用非内置 `CNB_` 变量通常是拼写错误。
+**失败类型判定**（代码 🔴 / 配置 🟡 / 外部服务 🔵 的关键词对照表）、**性能优化要点**
+（瓶颈日志特征、并行空间判断）、**报告模板**与**注意事项**，见 `references/diagnose-guide.md`。
+一句话取舍：多 Stage 失败先看**最先失败**的，多类型并存按 代码 > 配置 > 外部服务，失败诊断时长日志只看**末尾**
+（耗时分析按 `references/log-duration-analysis.md` 全量读）。
 
 ---
 
-## 详细参考文档
+## 自托管构建机
 
-- `references/plugin-search.md`：需要搜索插件市场、按插件 README 生成插件任务配置（`image`/`settings`/`args`）、插件任务与脚本任务选型时
-- `references/syntax-reference.md`：需要事件列表、Pipeline/Stage/Job 字段、include/!reference、数据卷、部署配置时
-- `references/builtin-tasks.md`：需要内置任务参数、支持事件列表时
-- `references/env-variables.md`：需要完整内置变量列表、变量声明/导出/传递规则时
-- `references/best-practices.md`：需要配置模式、Monorepo 按需构建、公共模板/!reference 复用、Dockerfile 预装依赖、端到端示例时
-- `references/diagnose-guide.md`：诊断模式：失败类型判定、性能优化分析时
-- `references/self-hosted-runner.md`：构建节点选择（`runner.tags`/`cpus`/`namespace`）、自定义构建机平台与架构支持、限制速查、节点离线/调度失败排查时
+自定义构建机把自有物理机/虚拟机接入平台作为构建节点。**接入后的配置限制、平台识别与问题排查
+见 `references/self-hosted-runner.md`**；新增节点等一次性接入操作用 `cnb-docs` 查官方文档。
 
----
-
-## 校验规则
-
-除 YAML 语法和 Schema 校验外，语义校验会额外检查以下规则：
-
-### 错误（校验不通过）
-
-1. **CNB_ 前缀变量检查** — 禁止自定义/引用非内置 `CNB_` 变量，通常是拼写错误
-2. **内置任务事件限制** — 部分内置任务仅支持特定事件（如 `git:auto-merge` 仅 `pull_request.mergeable`），详见 `references/builtin-tasks.md`
-3. **仓库级事件位置** — `issue.*`/`tag_push`/`tag_deploy.*`/`vscode`/`auto_tag` 只能放 `$` 兜底分支下
-4. **crontab 事件位置** — 必须放在具体分支名下
-
-### 警告（建议优化）
-
-1. **系统依赖手动安装** — 检测到 `apt install`/`yum install`/`apk add` 时建议改用 `docker.build` Dockerfile 预装
-2. **web_trigger / api_trigger 位置** — 建议放在 `$` 兜底分支下
+排查前先从构建日志的 `Platform detection results:` 认出 Runner 类型。
 
 ---
 
 ## 约束速查
 
-### 语法
-- YAML 缩进用空格，不用 Tab；分支名含特殊字符需引号包裹：`"feature/*"`
-- 变量值上限 100KiB，变量名只能含字母/数字/下划线且不能数字开头
-- 配置复用：同文件用 YAML 锚点 `&`/`*`（支持 `<<:` 合并）；跨文件用 `!reference`（只引用值）
-  - 引用源 key 以 `.` 开头（如 `.docker-config`），两者可混用
-  - `!reference` 键名须全局唯一，跨文件共享时加前缀避免冲突（详见 `references/best-practices.md` 第 2 节）
+跨册红线，字段级易错点见 `references/syntax-reference.md`，变量与复用细节见各自分册。
 
-### 语义
-- 并发模型：同事件多 Pipeline 并发；Pipeline 内 Stage 顺序；Stage 内 jobs 数组串行、对象并行
-- `imports` 作用域：Pipeline 级对全部 stages 生效；Stage 级仅对当前 Stage 生效（仅特定 Stage 需要的密钥在 Stage 级引用）
+**语法**
 
-### 安全
-- PR 事件 `CNB_TOKEN` 权限受限，敏感操作放 `push`/`pull_request.target`/`tag_push`
+- **缩进用空格**：YAML 缩进一律空格；分支名含特殊字符时用引号包裹，如 `"feature/*"`
 
-### 最佳实践
-- 部署防排队堆积：`lock: { key: deploy-xxx, wait: true, cancel-in-wait: true }`（`cancel-in-wait` 只保留最新排队流水线）
+**语义**
 
-### 禁止
-- **修复 CI 报错后轮询/等待 CI 状态**：推送修复代码后立即结束，不做任何 `sleep`、循环查询 `check-status` 等等待操作；CI 失败会自动唤起 NPC
+- **执行定序**：Pipeline 内 Stage 顺序执行；Stage 内 `jobs` 数组为串行
+- **密钥就近**：`imports` Pipeline 级对全部 stages 生效，Stage 级仅对当前 Stage 生效——仅特定 Stage 需要的密钥在 Stage 级引用
+- **仓库级事件归位**：`issue.*`/`tag_push`/`tag_deploy.*`/`vscode`/`auto_tag` 与分支无关，
+  写在 `$` 兜底分支下；`crontab` 写在具体分支名下；`issue.comment@npc`/`pull_request.comment@npc`
+  按角色名写在 `$` 或具体角色名下（角色名与 `npc.roles[].name` 精确匹配，glob 不生效）
+- **内置任务事件**：内置任务支持的事件各不相同，写 `type` 前先查该任务文档页的「适用事件」
+
+**安全**
+
+- **敏感走 push**：PR 事件 `CNB_TOKEN` 权限受限，敏感操作放 `push`/`pull_request.target`/`tag_push`
+
+**收工**
+
+- **推送即收工**：写完、推送后立即结束，不 `sleep`、不循环查询 `check-status`；CI 失败由平台事件唤起 NPC

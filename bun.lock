@@ -26,6 +26,7 @@
         "@openvod/shared": "workspace:*",
         "@openvod/storage": "workspace:*",
         "@openvod/transcode": "workspace:*",
+        "@openvod/transcode-runner": "workspace:*",
         "@tanstack/react-query": "^5.62.0",
         "@uimaxbai/am-lyrics": "^1.9.2",
         "@videojs/hlsjs-video": "10.0.0-rc.2",
@@ -83,6 +84,7 @@
         "@openvod/shared": "workspace:*",
         "@openvod/storage": "workspace:*",
         "@openvod/transcode": "workspace:*",
+        "@openvod/transcode-runner": "workspace:*",
       },
     },
     "packages/contracts": {
@@ -146,6 +148,18 @@
       "dependencies": {
         "@openvod/contracts": "workspace:*",
         "@openvod/shared": "workspace:*",
+      },
+    },
+    "packages/transcode-runner": {
+      "name": "@openvod/transcode-runner",
+      "dependencies": {
+        "@openvod/contracts": "workspace:*",
+        "@openvod/crypto": "workspace:*",
+        "@openvod/db": "workspace:*",
+        "@openvod/hooks": "workspace:*",
+        "@openvod/shared": "workspace:*",
+        "@openvod/storage": "workspace:*",
+        "@openvod/transcode": "workspace:*",
       },
     },
   },

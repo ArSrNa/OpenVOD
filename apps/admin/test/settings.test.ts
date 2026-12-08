@@ -174,3 +174,33 @@ test("保存失效后不接受之前在途查询返回的旧配置", async () =>
   expect(await oldRead).toBe("new");
   expect(await cache.read()).toBe("new");
 });
+
+test("任务设置的转码推送模式展开为底层设置并回读", async () => {
+  const modeOf = (result: { fields: Array<{ key: string; value: string | null }> }) =>
+    result.fields.find((f) => f.key === "transcode_mode")?.value;
+
+  const first = await readSettingsEditor("worker", deps());
+  expect(modeOf(first)).toBe("resident");
+
+  const local = await saveSettingsEditor({ group: "worker", revision: first.revision, values: { transcode_mode: "local" } }, actor, deps());
+  expect(modeOf(local)).toBe("local");
+  expect((await db.systemSetting.findUnique({ where: { key: "transcode_executor" } }))?.value).toBe("admin");
+  expect(await db.systemSetting.findUnique({ where: { key: "worker_mode" } })).toBeNull();
+
+  const http = await saveSettingsEditor({ group: "worker", revision: local.revision, values: { transcode_mode: "http" } }, actor, deps());
+  expect(modeOf(http)).toBe("http");
+  expect((await db.systemSetting.findUnique({ where: { key: "transcode_executor" } }))?.value).toBe("worker");
+  expect((await db.systemSetting.findUnique({ where: { key: "worker_mode" } }))?.value).toBe("http");
+
+  const reset = await saveSettingsEditor({ group: "worker", revision: http.revision, values: { transcode_mode: "" } }, actor, deps());
+  expect(modeOf(reset)).toBe("resident");
+  expect(await db.systemSetting.count()).toBe(0);
+});
+
+test("转码推送模式拒绝非法值，也不接受直接写底层键", async () => {
+  const first = await readSettingsEditor("worker", deps());
+  for (const values of [{ transcode_mode: "both" }, { transcode_executor: "admin" }, { worker_mode: "http" }]) {
+    await expect(saveSettingsEditor({ group: "worker", revision: first.revision, values }, actor, deps())).rejects.toBeInstanceOf(SettingsError);
+  }
+  expect(await db.systemSetting.count()).toBe(0);
+});

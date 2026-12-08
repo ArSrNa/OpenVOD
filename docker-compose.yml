@@ -42,6 +42,10 @@ services:
     environment:
       # CNB 预览：容器不继承宿主环境变量，显式透传（为空也不影响非 CNB 宿主）
       CNB_VSCODE_PROXY_URI: ${CNB_VSCODE_PROXY_URI:-}
+      # ADR-0029：admin 本地转码模式的任务目录；worker 模式下这个挂载无用但也无害
+      ADMIN_JOBS_ROOT: /var/lib/openvod/jobs
+    volumes:
+      - ${OPENVOD_ADMIN_JOBS_ROOT:-./.run/admin-jobs}:/var/lib/openvod/jobs
     ports:
       # 宿主与容器同端口；CNB 预览地址 = CNB_VSCODE_PROXY_URI 的 {{port}} 换成本端口
       - "${ADMIN_PORT:-8787}:${ADMIN_PORT:-8787}"

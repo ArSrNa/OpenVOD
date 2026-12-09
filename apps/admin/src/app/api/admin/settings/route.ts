@@ -1,10 +1,11 @@
 // /api/admin/settings：系统设置（system_settings key-value）
 //   GET  读取（含 env 回退值供 UI 提示）
 //   PUT  更新（zod 之外的轻量校验在 lib/settings；空串 = 清除回退 env）
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { apiJson, getAdminSession, unauthorized } from "@/lib/api";
 import { getSettingsSnapshot, settingsErrorResponse } from "@/lib/settings";
 import { checkSettingsOrigin, readSettingsEditor, saveSettingsEditor, settingsRequestBody } from "@/lib/settings-editor";
+import { syncAdminTranscodeRunner } from "@/lib/transcode-runner";
 import { clientIp } from "@/lib/audit";
 
 export const dynamic = "force-dynamic";
@@ -40,6 +41,9 @@ export async function PUT(req: NextRequest): Promise<NextResponse> {
       body = { group: "playback", revision: current.revision, values: body };
     }
     const result = await saveSettingsEditor(body, { id: session.user.id, ip: clientIp(req.headers) });
+    // ADR-0029：切到「本机转码」后立即拉起本地执行器，切回 worker 则停掉——不等进程重启。
+    // 自检含 ffmpeg 外呼，放响应后做，不拖住设置保存。
+    if (result.group === "worker") after(() => syncAdminTranscodeRunner());
     return apiJson(legacy ? { playback_base_url: result.fields.find((f) => f.key === "playback_base_url")?.value ?? "" } : result);
   } catch (e) {
     return settingsErrorResponse(e);

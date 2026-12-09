@@ -54,6 +54,7 @@ Hook 派发（`transcode.started` / `completed` / `failed` / `cancelled`）放�
 ### 4. 管理端启动与资源
 
 - 后台循环在 `instrumentation.ts` 的 Node 运行时启动，构建期不启动；`worker` 模式什么都不做。
+- 开关是运行时可改的 `system_settings`，进程启动时是 worker 不代表一直是 worker。`syncAdminTranscodeRunner()` 把循环对齐到当前开关：切到 `admin` 立即拉起，切回 `worker` 立即停；任务发起 / 重启 / CEK 轮换（`notifyWorkerWake`）和「任务设置」保存都会调用它。循环内部每轮也读一次开关，绕过页面直接改 env / 库也会自停。`start` 幂等且自检期间可被 `stop` 作废，重启前等上一轮循环收尾，保证进程内始终单实例串行。
 - 任务临时目录用 `ADMIN_JOBS_ROOT`（缺省沿用 `os.tmpdir()/openvod-jobs`），compose 已给 admin 挂 `.run/admin-jobs`，必须放得下「源片 + 全档产物 + 加密重写」峰值。
 - 取源首版沿用存储签名 URL（`storage.presignGet`），不做 Worker 的 `s3_endpoint_internal` 多通路测速；网络慢时任务更慢，但该路径已在生产验证过。
 - admin 镜像从临时 stage 只复制三个水印字体文件（`NotoSansCJK-Regular.ttc` / `NotoSansCJK-Bold.ttc` / `NotoSerifCJK-Regular.ttc`），不安装整包 `fonts-noto-cjk`；缺字体时文字水印会静默回退并渲染成豆腐块，启动自检告警。

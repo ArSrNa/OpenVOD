@@ -55,8 +55,10 @@ export async function syncAdminTranscodeRunner(deps: RunnerSyncDeps = liveSyncDe
   else deps.stop();
 }
 
+type TranscodeExecutor = "worker" | "admin";
+
 /** 未知值一律回落 worker，避免误把任务留在没人认领的 admin 进程里。 */
-export function parseTranscodeExecutor(raw: string | undefined): "worker" | "admin" {
+export function parseTranscodeExecutor(raw: string | undefined): TranscodeExecutor {
   return raw?.trim().toLowerCase() === "admin" ? "admin" : "worker";
 }
 
@@ -155,7 +157,7 @@ export async function startAdminTranscodeRunner(): Promise<void> {
     loopToken = token;
     console.log(`[admin] 本地转码执行器已启动（单实例、串行；任务目录 ${jobsRoot}）`);
     const done = (async () => {
-      let currentMode = mode;
+      let currentMode: TranscodeExecutor = mode;
       try {
         while (loopToken === token) {
           // 运行中切回 worker（改了 env 或绕过页面写库）也要自停，不能只靠调用方通知。

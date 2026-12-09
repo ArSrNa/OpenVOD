@@ -13,6 +13,7 @@
 import { WorkerWakeRequest } from "@openvod/contracts";
 import { SETTING_KEYS } from "@openvod/shared";
 import { resolvePlain, resolveSecret } from "./settings";
+import { syncAdminTranscodeRunner } from "./transcode-runner";
 
 /** 响应前同步发送时的外呼上限：正常是毫秒级（异步平台收到即返回），只兜住不可达地址的等待 */
 export const DEFAULT_WAKE_TIMEOUT_MS = 5_000;
@@ -74,8 +75,13 @@ export async function notifyWorkerWake(
   opts?: { timeoutMs?: number },
 ): Promise<WakeNotifyResult> {
   // ADR-0029：admin 本地执行时任务由管理端进程认领，唤醒 worker 没有意义。
+  // 但开关可能是进程启动后才切到 admin 的——这里必须确保本地循环已拉起，
+  // 否则「跳过 worker + 本地执行器没启动」会让任务永远停在 QUEUED。
   const executor = await resolvePlain(SETTING_KEYS.transcodeExecutor).catch(() => "worker");
-  if (executor === "admin") return { notified: true, reason: "admin 本地执行，跳过 worker 唤醒" };
+  if (executor === "admin") {
+    await syncAdminTranscodeRunner();
+    return { notified: true, reason: "admin 本地执行，跳过 worker 唤醒" };
+  }
 
   const [url, secret] = await Promise.all([
     resolvePlain(SETTING_KEYS.workerNotifyUrl).catch(() => ""),

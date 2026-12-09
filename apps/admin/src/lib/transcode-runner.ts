@@ -22,8 +22,38 @@ import { getSettingsSnapshot, resolvePlain } from "./settings";
 import { getStorage } from "./storage";
 
 const execFileP = promisify(execFile);
-let started = false;
-let stopping = false;
+
+/** 当前循环的令牌；null = 没在跑。用令牌而非布尔量，才能「停掉再启动」。 */
+let loopToken: object | null = null;
+/** 上一轮循环还没退出的 Promise；重启前等它收尾，避免两轮循环短暂并存。 */
+let loopDone: Promise<void> | null = null;
+/** ffmpeg / DB 自检是异步的，多个请求同时触发只跑一次启动流程。 */
+let starting: Promise<void> | null = null;
+/** 每次 stop 递增，作废还在自检中的启动，防止它把已切回 worker 的循环又拉起来。 */
+let generation = 0;
+
+export interface RunnerSyncDeps {
+  readExecutor: () => Promise<string>;
+  start: () => Promise<void>;
+  stop: () => void;
+}
+
+const liveSyncDeps = (): RunnerSyncDeps => ({
+  readExecutor: () => resolvePlain(SETTING_KEYS.transcodeExecutor),
+  start: startAdminTranscodeRunner,
+  stop: stopAdminTranscodeRunner,
+});
+
+/**
+ * 把本地执行器对齐到当前开关（ADR-0029）：任务发起、设置保存、进程启动都调它。
+ * 进程启动时是 worker 不代表永远是 worker——页面切到 admin 后 notifyWorkerWake 会跳过 worker，
+ * 本地执行器必须立刻顶上，否则队列没有任何消费者，任务永远停在 QUEUED。
+ */
+export async function syncAdminTranscodeRunner(deps: RunnerSyncDeps = liveSyncDeps()): Promise<void> {
+  const raw = await deps.readExecutor().catch(() => "worker");
+  if (parseTranscodeExecutor(raw) === "admin") await deps.start();
+  else deps.stop();
+}
 
 /** 未知值一律回落 worker，避免误把任务留在没人认领的 admin 进程里。 */
 export function parseTranscodeExecutor(raw: string | undefined): "worker" | "admin" {
@@ -65,71 +95,103 @@ function checkWatermarkFonts(): void {
   }
 }
 
-/** instrumentation 调用；重复调用（开发模式热重载）不会起第二个循环。 */
+/**
+ * instrumentation / syncAdminTranscodeRunner 调用；重复调用幂等，不会起第二个循环。
+ * 自检期间被 stop（开关切回 worker）会作废本次启动，避免两个执行方并存。
+ */
 export async function startAdminTranscodeRunner(): Promise<void> {
-  if (started) return;
-  const raw = await resolvePlain(SETTING_KEYS.transcodeExecutor).catch(() => "worker");
-  const mode = parseTranscodeExecutor(raw);
-  if (mode !== "admin") {
-    console.log(`[admin] 转码执行方 = ${mode}（本地执行器未启动）`);
-    return;
-  }
-
-  try {
-    await execFileP("ffmpeg", ["-version"], { timeout: 10_000 });
-  } catch (e) {
-    console.error(`[admin] ffmpeg 不可用，本地转码执行器未启动：${(e as Error).message}`);
-    return;
-  }
-  checkWatermarkFonts();
-
-  const snapshot = await getSettingsSnapshot().catch(() => null);
-  if (!snapshot?.storage.configured) {
-    console.error("[admin] 对象存储未配置，本地转码执行器未启动（任务仍会留在队列中）");
-    return;
-  }
-
-  let masterKeys: MasterKey[] | undefined;
-  try {
-    masterKeys = loadMasterKeys();
-  } catch (e) {
-    console.warn(`[admin] ${(e as Error).message}——加密转码任务将失败（未加密模板不受影响）`);
-  }
-
-  const jobStore = createPrismaTranscodeJobStore();
-  const mediaStore = createPrismaMediaStore();
-  const keyStore = createPrismaMediaKeyStore();
-  const jobsRoot = process.env.ADMIN_JOBS_ROOT?.trim() || join(tmpdir(), "openvod-jobs");
-  const baseDeps: TranscodeRunnerDeps = {
-    jobStore,
-    mediaStore,
-    keyStore,
-    storage: liveStorage(),
-    masterKeys,
-    jobsRoot,
-    label: "admin",
-  };
-
-  started = true;
-  console.log(`[admin] 本地转码执行器已启动（单实例、串行；任务目录 ${jobsRoot}）`);
-  void (async () => {
-    while (!stopping) {
-      const current = await getSettingsSnapshot().catch(() => snapshot);
-      const deps: TranscodeRunnerDeps = {
-        ...baseDeps,
-        leaseMs: current.worker.leaseMs,
-        maxAttempts: current.worker.maxAttempts,
-      };
-      await drainTranscode(deps, { isRunning: () => !stopping }).catch((e) =>
-        console.error("[admin] 本地转码循环出错：", (e as Error).message),
-      );
-      if (!stopping) await sleep(current.worker.pollIntervalMs);
+  if (loopToken) return;
+  if (starting) return starting;
+  starting = (async () => {
+    const myGeneration = generation;
+    const raw = await resolvePlain(SETTING_KEYS.transcodeExecutor).catch(() => "worker");
+    const mode = parseTranscodeExecutor(raw);
+    if (mode !== "admin") {
+      console.log(`[admin] 转码执行方 = ${mode}（本地执行器未启动）`);
+      return;
     }
-    console.log("[admin] 本地转码执行器已停止");
-  })();
+
+    try {
+      await execFileP("ffmpeg", ["-version"], { timeout: 10_000 });
+    } catch (e) {
+      console.error(`[admin] ffmpeg 不可用，本地转码执行器未启动：${(e as Error).message}`);
+      return;
+    }
+    checkWatermarkFonts();
+
+    const snapshot = await getSettingsSnapshot().catch(() => null);
+    if (!snapshot?.storage.configured) {
+      console.error("[admin] 对象存储未配置，本地转码执行器未启动（任务仍会留在队列中）");
+      return;
+    }
+    if (generation !== myGeneration || loopToken) return;
+
+    let masterKeys: MasterKey[] | undefined;
+    try {
+      masterKeys = loadMasterKeys();
+    } catch (e) {
+      console.warn(`[admin] ${(e as Error).message}——加密转码任务将失败（未加密模板不受影响）`);
+    }
+
+    const jobStore = createPrismaTranscodeJobStore();
+    const mediaStore = createPrismaMediaStore();
+    const keyStore = createPrismaMediaKeyStore();
+    const jobsRoot = process.env.ADMIN_JOBS_ROOT?.trim() || join(tmpdir(), "openvod-jobs");
+    const baseDeps: TranscodeRunnerDeps = {
+      jobStore,
+      mediaStore,
+      keyStore,
+      storage: liveStorage(),
+      masterKeys,
+      jobsRoot,
+      label: "admin",
+    };
+
+    // 上一轮 stop 后可能还在跑当前任务，等它收完再启动，保证进程内始终单实例串行（ADR-0029 §2）。
+    if (loopDone) await loopDone.catch(() => undefined);
+    if (generation !== myGeneration || loopToken) return;
+
+    const token = {};
+    loopToken = token;
+    console.log(`[admin] 本地转码执行器已启动（单实例、串行；任务目录 ${jobsRoot}）`);
+    const done = (async () => {
+      let currentMode = mode;
+      try {
+        while (loopToken === token) {
+          // 运行中切回 worker（改了 env 或绕过页面写库）也要自停，不能只靠调用方通知。
+          currentMode = parseTranscodeExecutor(
+            await resolvePlain(SETTING_KEYS.transcodeExecutor).catch(() => currentMode),
+          );
+          if (currentMode !== "admin") break;
+
+          const current = await getSettingsSnapshot().catch(() => snapshot);
+          const deps: TranscodeRunnerDeps = {
+            ...baseDeps,
+            leaseMs: current.worker.leaseMs,
+            maxAttempts: current.worker.maxAttempts,
+          };
+          await drainTranscode(deps, { isRunning: () => loopToken === token }).catch((e) =>
+            console.error("[admin] 本地转码循环出错：", (e as Error).message),
+          );
+          if (loopToken === token) await sleep(current.worker.pollIntervalMs);
+        }
+      } finally {
+        if (loopToken === token) loopToken = null;
+        console.log("[admin] 本地转码执行器已停止");
+      }
+    })();
+    loopDone = done;
+    void done.then(() => {
+      if (loopDone === done) loopDone = null;
+    });
+  })().finally(() => {
+    starting = null;
+  });
+  return starting;
 }
 
-/** 进程退出 / 测试用；不再认领新任务，当前任务跑完当前档位后收尾。 */
+/** 不再认领新任务；当前任务跑完当前档位后收尾。开关切回 worker 时由 sync 调用。 */
 export function stopAdminTranscodeRunner(): void {
-  stopping = true;
+  generation++;
+  loopToken = null;
 }

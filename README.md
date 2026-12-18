@@ -87,7 +87,29 @@ Readme里内容和展现方式有限，最新和最详细的文档，请查询�
 
 README内只做最简短的介绍。
 
+## CNB启动前注意！！！
+
+由于仓库内使用了我的密钥仓库`https://cnb.cool/arsrna/media/openvod-secrets/-/blob/main/env.dev.v2.yml`，启动前请先在`demo`分支或者从`main`切出一个分支删掉下面内容：
+
+在第318行处：
+
+```diff
+- imports:
+-  - https://cnb.cool/arsrna/media/openvod-secrets/-/blob/main/env.dev.v2.yml
+@@ -318,2 +0,0 @@
+```
+
+但建议还是先准备密钥仓库，替换为自己的密钥仓库，配置参考：[密钥仓库](#%E5%AF%86%E9%92%A5%E4%BB%93%E5%BA%93)
+
+```diff
+ imports:
+-  - https://cnb.cool/arsrna/media/openvod-secrets/-/blob/main/env.dev.v2.yml
++  - https://cnb.cool/你的密钥仓库/-/blob/main/密钥仓库文件.yml
+@@ -319,1 +319,1 @@
+```
+
 ## 快速试用
+启动前请保证密钥仓库有权限访问，详情见：[CNB启动前注意](#CNB启动前注意)
 
 不想先去准备云上的 MySQL 和 S3？仓库已内置一套本地基础设施编排。在CNB云原生开发环境（或任意有Docker的机器上）一条命令把**数据库（MySQL）**和**对象存储（RustFS）**以容器拉起来。
 

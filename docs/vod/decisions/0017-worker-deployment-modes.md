@@ -6,6 +6,7 @@
 - 修订：2026-11-14 —— admin 侧唤醒改为**限时 await**（原 `void` fire-and-forget 在 serverless admin 上会随响应冻结丢掉外呼，任务入队但函数永不拉起），见 §7
 - 修订：2026-11-14 —— 新增**同步唤醒**（`WORKER_WAKE_SYNC`）：`/wake` 等 drain 跑完再响应，适配 SCF WebServer 镜像函数这类「响应即事件结束」的平台，见 §8
 - 修订：2026-11-15 —— admin 侧唤醒改为**响应后发送**（Next `after()`）：§7 的限时 await 在同步唤醒下等于 5s 硬切断（SCF 记 499 并终止实例），改由响应之后的 1 小时后台外呼承担，见 §9
+- 修订：2026-12-19 —— 任务日志尾部改落对象存储 `logs/{jobId}.json`（ADR-0031），不再写 `transcode_jobs.log_tail`；旧列保留兼容旧任务，日志通道语义（2s 覆盖写、管理端增量拉取）不变
 - 关联：ADR-0008（转码流水线，本 ADR 修订其「常驻容器」前提）、ADR-0003（部署目标）、ADR-0004（数据库与 ORM）、ADR-0011（部署拓扑）、ADR-0015（环境变量与系统设置边界）、spec.md §5.1
 
 ## 背景
@@ -71,7 +72,7 @@ P0 边界重申：**转码禁止上「请求-响应型函数」**（SCF / EdgeOn
 - **认领**：`claimById` 定向 CAS（与 `claim` 同一套条件更新：未终结 + 租约空/过期 → PROBING + attempts+1），**不扫描队列**；平台重投 / 并发唤醒只有一次能抢到。
 - **生命周期**：实例由异步平台管理；建议 `WORKER_IDLE_EXIT_MINUTES=1~5`，任务跑完后主动退出，避免平台按「进程还活着」继续计费。
 - **磁盘（硬要求）**：`WORKER_JOBS_ROOT` 必须指向挂载的文件系统（CFS / NAS）。大内存不等于大磁盘，`/tmp` 通常 512MB，装不下「源片 + 全档产物」峰值——见 ADR-0008 2026-11-13 修订。
-- **日志**：异步触发返回 `{ret_code:200}` 后没有响应通道，日志不走流式响应。Worker 每 2s 把环形尾部（48KB）覆盖写 `transcode_jobs.log_tail` 并把 `log_seq` +1；管理端 `GET /api/admin/jobs/{id}/logs?after=<seq>` 增量拉取，抽屉打开时才轮询（1.5s），关闭即停。日志是诊断数据、非事实源，任务结束仍保留尾部。
+- **日志**：异步触发返回 `{ret_code:200}` 后没有响应通道，日志不走流式响应。Worker 每 2s 把环形尾部（48KB）有变化才覆盖写 `logs/{jobId}.json`（2026-12-19 起改 S3，ADR-0031；原 `transcode_jobs.log_tail` 停止写入）并把 `seq` 递增；管理端 `GET /api/admin/jobs/{id}/logs?after=<seq>` 增量拉取，抽屉打开时才轮询（1.5s），关闭即停。日志是诊断数据、非事实源，任务结束仍保留尾部。
 - **失效兜底**：`invoked` 下没有任何进程会重派任务。管理端在任务页观察循环里做**读时巡检**（60s 节流，仅 `worker_mode=invoked` 生效）：租约过期超过 5 分钟、或排队超过 10 分钟未认领 → 置 `FAILED`（「可重启重试」），不改变常驻 / 门铃模式的崩溃重派语义。
 - **并发**：一次唤醒 = 一次异步实例。多模板提交时管理端**逐任务各发一次** `/wake`（载荷只带一个 jobId）——否则整批会在同一实例内串行，后面的任务长时间停在 `QUEUED`，被失效巡检误判。`/wake` 仍接受 `job_ids[]`（手工 / 批量调用兼容），实例内顺序执行；跨实例并发由平台并发上限约束（v1 管理端不做闸门）。
 - **取消**：保留执行期 2s 读取 `cancel_requested_at`（现状），这是唯一需要的读轮询，且只在任务期间发生。
@@ -111,7 +112,7 @@ P0 边界重申：**转码禁止上「请求-响应型函数」**（SCF / EdgeOn
 
 - **第三模式**（`apps/worker/src/index.ts` / `settings.ts` / `http-mode.ts` / `job-store.ts`）：`WORKER_MODE=invoked` 与 http 共用门铃入口，`/wake` 载荷解析出 `job_ids`（去重、上限 50）后走 `claimById` 定向 CAS；drain 期间到达的 id 进 pending 队列，下一轮继续，不丢唤醒。`WORKER_JOBS_ROOT` 透传 `deps.jobsRoot`（CFS 挂载点）。
 - **唤醒载荷**（`apps/admin/src/lib/worker-notify.ts`）：`POST /wake` 带 `{ job_ids }`；发起转码与重启各自传入本次任务 id。**多个任务时逐任务各发一次**（一次唤醒 = 一次异步实例），http 模式忽略载荷、行为不变（多发几次只是多几轮空 drain）。
-- **日志尾部**（新增 `apps/worker/src/job-log.ts` + `packages/transcode` 的 `onStderrLine`）：worker 阶段日志与 ffmpeg stderr 逐行进环形缓冲（48KB / 单行 2KB 上限），每 2s 有变化才覆盖写；写库失败保持 dirty 下一轮重试。`transcode_jobs.log_tail MEDIUMTEXT` + `log_seq INTEGER`（expand 迁移）。
+- **日志尾部**（新增 `apps/worker/src/job-log.ts` + `packages/transcode` 的 `onStderrLine`）：worker 阶段日志与 ffmpeg stderr 逐行进环形缓冲（48KB / 单行 2KB 上限），每 2s 有变化才覆盖写；写失败保持 dirty 下一轮重试。`transcode_jobs.log_tail MEDIUMTEXT` + `log_seq INTEGER`（expand 迁移；2026-12-19 起写入目标改为 S3 对象 `logs/{jobId}.json`，旧列保留兼容旧任务，见 ADR-0031）。
 - **管理端**：`GET /api/admin/jobs/{id}/logs?after=<seq>`（未变化返回 `tail: null`）+ 任务页「日志」抽屉；`lib/job-watchdog.ts` 读时巡检（仅 invoked、60s 节流、租约过期 5 分钟 / 排队 10 分钟 → FAILED）。
 - **测试**：`apps/worker/test/job-log.test.ts`（有变化才写 / 环形裁剪 / 单行上限 / 失败重试 / stop 收尾）、`http-mode.test.ts` 增补载荷与 pending 合并用例；`worker-notify.test.ts` 增补 JSON 载荷与 `invoked` 枚举。
 

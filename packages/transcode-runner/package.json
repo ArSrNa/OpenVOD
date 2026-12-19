@@ -14,6 +14,7 @@
     "./source-download": "./src/source-download.ts",
     "./source-fetch": "./src/source-fetch.ts",
     "./job-log": "./src/job-log.ts",
+    "./log-store": "./src/log-store.ts",
     "./runner": "./src/runner.ts"
   },
   "dependencies": {

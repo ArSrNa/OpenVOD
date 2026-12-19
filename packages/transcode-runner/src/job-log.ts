@@ -1,11 +1,10 @@
-// 任务日志环形缓冲（ADR-0017 修订，2026-11-13）：worker / ffmpeg 的每行输出进内存环形尾部，
-// 每 flushMs 覆盖写一次 `transcode_jobs.log_tail`（版本号 +1）。
+// 任务日志环形缓冲（ADR-0017 修订，2026-11-13；ADR-0031 改落 S3）：worker / ffmpeg 的每行输出
+// 进内存环形尾部，每 flushMs 覆盖写一次日志对象（版本号 +1）。
 //
-// 为什么是「覆盖尾部」而不是追加表：日志是诊断数据、非事实源；追加行会让长任务写爆表，
-// 且管理端只需要最近若干 KB。为什么落库而不是推送：Worker 可能部署为异步云函数，
-// 无稳定回连地址、无长连接，DB 是唯一共同介质。
+// 为什么是「覆盖尾部」而不是追加：日志是诊断数据、非事实源；追加会让长任务写爆存储，
+// 且管理端只需要最近若干 KB。写入目标由调用方注入（真实实现 = log-store 的 S3 对象）。
 export interface JobLogSinkOptions {
-  /** 覆盖写尾部，返回新版本号（真实实现 = jobStore.writeLog） */
+  /** 覆盖写尾部，返回新版本号（真实实现 = createStorageJobLogWriter） */
   write(tail: string): Promise<number>;
   /** flush 间隔（毫秒），默认 2000 */
   flushMs?: number;

@@ -50,6 +50,7 @@ flowchart LR
 11. [player-sdk-spec.md](./player-sdk-spec.md) — 播放器 SDK 规范（公共 API / 四种鉴权 / 生命周期治理 / 测试验收 / 覆盖率与发布流水线）
 12. [delivery-policy.md](./delivery-policy.md) — 用户级分发策略（ISSUE #66；已实现）
 13. [admin-transcode-plan.md](./admin-transcode-plan.md) — 管理端本地转码落地计划（ADR-0029）
+14. [job-timeline-spec.md](./job-timeline-spec.md) — 转码任务时间线规范（阶段时间戳 / 实时时间线 / 展开看流向与日志）
 
 ## 决策索引
 
@@ -85,6 +86,7 @@ flowchart LR
 | [ADR-0028](./decisions/0028-admin-runtime-db-bootstrap.md) | 管理端运行时初始化数据库（空库自动建表 + 向导日志） | 已接受（已实现） |
 | [ADR-0029](./decisions/0029-admin-local-transcode.md) | 管理端本地转码执行模式（与 Worker 二选一） | 已接受 |
 | [ADR-0030](./decisions/0030-av1-fmp4-post-encrypt.md) | AV1 转码（fMP4 + 后置 AES-128 加密） | 已接受 |
+| [ADR-0031](./decisions/0031-s3-runtime-data.md) | 临时运行数据落对象存储（转码日志与状态探测） | 已接受（已实现） |
 
 状态语义：**已接受** = 用户已拍板，或沿用仓库既有决策（开发镜像 / 前期文档）；**提议（待复核）** = 本文档给出的推荐方案，specification 前需确认。
 

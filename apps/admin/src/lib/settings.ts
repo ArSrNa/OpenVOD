@@ -649,9 +649,13 @@ function buildSettingsSnapshot(rows: Array<{ key: string; value: string }>): Set
   return snap;
 }
 
-const settingsCache = snapshotCache(async () => buildSettingsSnapshot(
+// 快照缓存挂到 globalThis：Next.js 各路由 / instrumentation 的模块实例各有一份，
+// 不共享会导致保存设置后的 bustCache 清不掉其它路由手里的旧快照。
+const SETTINGS_CACHE_KEY = Symbol.for("openvod.settingsCache");
+const settingsGlobal = globalThis as unknown as Record<symbol, ReturnType<typeof snapshotCache<SettingsSnapshot>> | undefined>;
+const settingsCache = (settingsGlobal[SETTINGS_CACHE_KEY] ??= snapshotCache(async () => buildSettingsSnapshot(
   await database().systemSetting.findMany({ select: { key: true, value: true } }),
-), CACHE_TTL_MS);
+), CACHE_TTL_MS));
 
 /** 30s 快照；运行期故障沿用最后有效值，冷启动无快照才尝试 env 兜底。 */
 export async function getSettingsSnapshot(): Promise<SettingsSnapshot> {

@@ -50,6 +50,7 @@ flowchart LR
 11. [player-sdk-spec.md](./player-sdk-spec.md) — 播放器 SDK 规范（公共 API / 四种鉴权 / 生命周期治理 / 测试验收 / 覆盖率与发布流水线）
 12. [delivery-policy.md](./delivery-policy.md) — 用户级分发策略（ISSUE #66；已实现）
 13. [admin-transcode-plan.md](./admin-transcode-plan.md) — 管理端本地转码落地计划（ADR-0029）
+14. [job-timeline-spec.md](./job-timeline-spec.md) — 转码任务时间线规范（阶段时间戳 / 实时时间线 / 展开看流向与日志）
 
 ## 决策索引
 

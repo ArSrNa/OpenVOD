@@ -10,7 +10,7 @@ import {
   type StatusProbeSample,
   type StatusProbeState,
 } from "@openvod/contracts";
-import { Alert, Button, Descriptions, Segmented, Space, Spin, Switch, Tag, Tooltip, Typography } from "antd";
+import { Alert, Button, Descriptions, Space, Spin, Switch, Tag, Tooltip, Typography } from "antd";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
@@ -82,131 +82,119 @@ function uptimePercent(samples: StatusProbeSample[], now: number): number | null
   return (ok / recent.length) * 100;
 }
 
-const HISTORY_RANGE_OPTIONS = [
-  { label: "1 小时", value: 1 },
-  { label: "6 小时", value: 6 },
-  { label: "12 小时", value: 12 },
-  { label: "24 小时", value: 24 },
-];
-
-const HISTORY_MAX_BLOCKS = 60;
-
-/** 单次探测一个小方块；只取所选范围内最近 60 次，最新在前 */
-function recentBlocks(
-  samples: StatusProbeSample[],
-  now: number,
-  rangeHours: number,
-): StatusProbeSample[] {
-  const cutoff = now - rangeHours * 3_600_000;
-  return samples
-    .filter((s) => s.at >= cutoff && s.at <= now + 60_000)
-    .slice(-HISTORY_MAX_BLOCKS)
-    .reverse();
-}
-
-const HISTORY_COLS = 20;
-const HISTORY_ROWS = 3;
+/** 每行最多 60 格（4 行 × 60 = 最近 240 次） */
+const HISTORY_ROW_MAX_BLOCKS = 60;
+const HISTORY_MAX_BLOCKS = 240;
+const HISTORY_SPAN_MS = 24 * 3_600_000;
+const HISTORY_ROWS = 4;
+/** 每行覆盖 6 小时：最近 24 小时拆成 4 行 */
+const HISTORY_ROW_MS = HISTORY_SPAN_MS / HISTORY_ROWS;
 
 function HistoryBlocks({
   samples,
   now,
-  rangeHours,
 }: {
   samples: StatusProbeSample[];
   now: number;
-  rangeHours: number;
 }) {
-  const blocks = recentBlocks(samples, now, rangeHours);
-  // 固定 60 格（20 列 × 3 行），最新在前：从左上到右下按时间倒序排列，未探测的格子用灰色占位
-  const slots: Array<StatusProbeSample | null> = Array.from(
-    { length: HISTORY_MAX_BLOCKS },
-    (_, index) => blocks[index] ?? null,
-  );
-  // 每行左侧标记该行最新一次探测的时间（没有探测显示 —），时间从上到下递减
-  const rowAxis = Array.from({ length: HISTORY_ROWS }, (_, row) => {
-    const rowSlots = slots.slice(row * HISTORY_COLS, (row + 1) * HISTORY_COLS);
-    const first = rowSlots.find((s): s is StatusProbeSample => s !== null);
-    if (!first) return { label: "—", tip: "未探测" };
-    const last = [...rowSlots].reverse().find((s): s is StatusProbeSample => s !== null);
+  const cutoff = now - HISTORY_SPAN_MS;
+  const recent = samples
+    .filter((s) => s.at >= cutoff && s.at <= now + 60_000)
+    .slice(-HISTORY_MAX_BLOCKS)
+    .sort((a, b) => a.at - b.at);
+  // 行按时间倒序：第 1 行是最近 6 小时，第 4 行是 18~24 小时前；行内按时间正序（左旧右新）
+  const rows: StatusProbeSample[][] = Array.from({ length: HISTORY_ROWS }, () => []);
+  for (const sample of recent) {
+    const ago = Math.max(0, now - sample.at);
+    const row = Math.min(HISTORY_ROWS - 1, Math.floor(ago / HISTORY_ROW_MS));
+    rows[row].push(sample);
+  }
+  for (const row of rows) {
+    if (row.length > HISTORY_ROW_MAX_BLOCKS) row.splice(0, row.length - HISTORY_ROW_MAX_BLOCKS);
+  }
+  const rowAxis = rows.map((_, row) => {
+    const end = now - row * HISTORY_ROW_MS;
+    const start = end - HISTORY_ROW_MS;
     return {
-      label: fmtAxisTime(first.at),
-      tip: last && last.at !== first.at ? `该行：${fmtTime(first.at)} ~ ${fmtTime(last.at)}` : fmtTime(first.at),
+      label: fmtAxisTime(start),
+      tip: `${fmtTime(start)} ~ ${fmtTime(end)}`,
     };
   });
   return (
     <div>
-      <div style={{ display: "flex", alignItems: "flex-start", gap: 8, overflowX: "auto", paddingBottom: 2 }}>
-        <div
-          style={{
-            display: "grid",
-            gridTemplateRows: `repeat(${HISTORY_ROWS}, 14px)`,
-            gap: 4,
-            flexShrink: 0,
-          }}
-        >
-          {rowAxis.map((axis, row) => (
-            <Tooltip key={row} title={axis.tip}>
-              <div
-                style={{
-                  height: 14,
-                  lineHeight: "14px",
-                  fontSize: 11,
-                  textAlign: "right",
-                  whiteSpace: "nowrap",
-                  color: "rgba(128, 128, 128, 0.85)",
-                  fontVariantNumeric: "tabular-nums",
-                }}
-              >
-                {axis.label}
-              </div>
-            </Tooltip>
-          ))}
-        </div>
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: `repeat(${HISTORY_COLS}, 14px)`,
-            gridAutoRows: "14px",
-            gap: 4,
-          }}
-        >
-          {slots.map((sample, index) => {
-            if (!sample) {
-              return (
-                <Tooltip key={`empty-${index}`} title="未探测">
-                  <div
-                    style={{
-                      width: 14,
-                      height: 14,
-                      borderRadius: 2,
-                      background: "rgba(128, 128, 128, 0.22)",
-                    }}
-                  />
-                </Tooltip>
-              );
-            }
-            const detail = sample.ok
-              ? sample.latency_ms !== null
-                ? `正常 · ${sample.latency_ms} ms`
-                : "正常"
-              : `不可用 · ${errorText(sample.error)}`;
-            return (
-              <Tooltip
-                key={`${sample.at}-${index}`}
-                title={`${fmtTime(sample.at)} · ${detail}`}
-              >
+      <div style={{ display: "grid", gridTemplateColumns: "auto minmax(0, 1fr)", rowGap: 4, columnGap: 8 }}>
+        {rows.map((rowSamples, row) => {
+          const axis = rowAxis[row];
+          return (
+            <div key={row} style={{ display: "contents" }}>
+              <Tooltip title={axis.tip}>
                 <div
                   style={{
-                    width: 14,
                     height: 14,
-                    borderRadius: 2,
-                    background: sample.ok ? "#52c41a" : "#ff4d4f",
+                    lineHeight: "14px",
+                    fontSize: 11,
+                    textAlign: "right",
+                    whiteSpace: "nowrap",
+                    color: "rgba(128, 128, 128, 0.85)",
+                    fontVariantNumeric: "tabular-nums",
                   }}
-                />
+                >
+                  {axis.label}
+                </div>
               </Tooltip>
-            );
-          })}
-        </div>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 2,
+                  height: 14,
+                  minWidth: 0,
+                  overflow: "hidden",
+                }}
+              >
+                {rowSamples.length === 0 ? (
+                  <Tooltip title={`${axis.tip} · 未探测`}>
+                    <div
+                      style={{
+                        flex: "1 1 0",
+                        maxWidth: 14,
+                        minWidth: 3,
+                        height: 14,
+                        borderRadius: 2,
+                        background: "rgba(128, 128, 128, 0.22)",
+                      }}
+                    />
+                  </Tooltip>
+                ) : (
+                  rowSamples.map((sample, index) => {
+                    const detail = sample.ok
+                      ? sample.latency_ms !== null
+                        ? `正常 · ${sample.latency_ms} ms`
+                        : "正常"
+                      : `不可用 · ${errorText(sample.error)}`;
+                    return (
+                      <Tooltip
+                        key={`${sample.at}-${index}`}
+                        title={`${fmtTime(sample.at)} · ${detail}`}
+                      >
+                        <div
+                          style={{
+                            flex: "1 1 0",
+                            maxWidth: 14,
+                            minWidth: 3,
+                            height: 14,
+                            borderRadius: 2,
+                            background: sample.ok ? "#52c41a" : "#ff4d4f",
+                          }}
+                        />
+                      </Tooltip>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          );
+        })}
       </div>
       <div
         style={{
@@ -243,7 +231,7 @@ function HistoryBlocks({
 function TimeText({ ms, now }: { ms: number | null | undefined; now: number }) {
   if (!ms) return <>—</>;
   return (
-    <Space size={4} wrap>
+    <Space size={4}>
       <span>{fmtRelative(ms, now)}</span>
       <Typography.Text type="secondary" style={{ fontSize: 12 }}>
         {fmtTime(ms)}
@@ -273,7 +261,6 @@ export function StatusProbePanel() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [probing, setProbing] = useState(false);
-  const [rangeHours, setRangeHours] = useState(24);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
   const mounted = useRef(true);
@@ -398,14 +385,6 @@ export function StatusProbePanel() {
         bordered
         extra={
           <Space wrap>
-            {enabled && (
-              <Segmented
-                size="small"
-                options={HISTORY_RANGE_OPTIONS}
-                value={rangeHours}
-                onChange={(v) => setRangeHours(Number(v))}
-              />
-            )}
             <Link href="/settings/probe">探测设置</Link>
             <Space size={8}>
               <Typography.Text>开启</Typography.Text>
@@ -474,13 +453,12 @@ export function StatusProbePanel() {
                 {enabled && (
                   <div className="probe-service-history">
                     <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                      探测历史（最新在前 · 最多 {HISTORY_MAX_BLOCKS} 次）
+                      探测历史（仅展示最近240次数据）
                     </Typography.Text>
                     <div style={{ marginTop: 8 }}>
                       <HistoryBlocks
                         samples={data.history.delivery}
                         now={now}
-                        rangeHours={rangeHours}
                       />
                     </div>
                   </div>
@@ -511,13 +489,12 @@ export function StatusProbePanel() {
                 {enabled && data.worker.supported && (
                   <div className="probe-service-history">
                     <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                      探测历史（最新在前 · 最多 {HISTORY_MAX_BLOCKS} 次）
+                      探测历史（仅展示最近240次数据）
                     </Typography.Text>
                     <div style={{ marginTop: 8 }}>
                       <HistoryBlocks
                         samples={data.history.worker}
                         now={now}
-                        rangeHours={rangeHours}
                       />
                     </div>
                   </div>

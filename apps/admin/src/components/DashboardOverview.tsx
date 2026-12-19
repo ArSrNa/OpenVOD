@@ -162,10 +162,10 @@ export function DashboardOverview() {
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: 16 }}>
           {items.map(({ key, label, value, suffix, precision, sub, icon }) => (
             <ProCard key={key} bordered>
-              <Space size={6} style={{ marginBottom: 8 }}>
-                <span style={{ fontSize: 16, display: "inline-flex" }}>{icon}</span>
+              <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8 }}>
+                <span style={{ fontSize: 16, lineHeight: 0, display: "inline-flex", alignItems: "center" }}>{icon}</span>
                 <Typography.Text type="secondary">{label}</Typography.Text>
-              </Space>
+              </div>
               <Statistic
                 value={value ?? "—"}
                 suffix={suffix}

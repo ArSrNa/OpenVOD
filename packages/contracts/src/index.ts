@@ -580,6 +580,11 @@ export const TranscodeJobDTO = z.object({
   last_error: z.string().nullable(),
   created_at: z.string(),
   started_at: z.string().nullable(),
+  /** 各阶段起点（2026-12-19 任务时间线）：null = 尚未进入该阶段 / 旧任务无记录 */
+  probing_at: z.string().nullable(),
+  downloading_at: z.string().nullable(),
+  encoding_at: z.string().nullable(),
+  packaging_at: z.string().nullable(),
   finished_at: z.string().nullable(),
 });
 

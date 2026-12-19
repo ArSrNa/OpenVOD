@@ -74,3 +74,4 @@ media 状态与 job 状态联动（ready / transcoding / failed / archived…）
   - **仍然永久禁止**：请求-响应型事件函数（SCF 事件函数、EdgeOne Functions 等）——响应返回即冻结实例，转码必然被腰斩，且本地磁盘与执行时长都不够；
   - **允许**：满足上述四条、以「异步触发 + 单任务执行」形态运行的容器型函数（ADR-0017 §6 的 `invoked` 模式）。执行体仍是含 ffmpeg 与大磁盘的容器镜像，HTTP 只是触发入口；`resident` 仍是默认与主形态，`invoked` 是可选适配。
   - 附带结论：**大内存实例 ≠ 大磁盘**。`invoked` 部署必须把 `WORKER_JOBS_ROOT` 指向挂载的文件系统（CFS / NAS），否则 512MB 的 /tmp 装不下「源片 + 全档产物」峰值（1 小时 1080p 约 6GB 级）。
+- **2026-12-19（任务时间线：记录阶段起点时间戳）**：`transcode_jobs` 新增 `probing_at` / `downloading_at` / `encoding_at` / `packaging_at`（expand 迁移，旧任务为 `NULL`）。认领时写 `probing_at` 并清空四列（重派只展示最新一轮）；进入 `DOWNLOADING` / `ENCODING` / `PACKAGING` 时由 `setStatus` 写对应列；终态终点取 `finished_at`；重启清空四列。管理端「转码任务」页在展开行中用 `react-av-timeline` 的 `TraceWaterfall` 展示阶段时间线（进行中任务默认展开、实时延展），同时展示阶段流向与下方日志（日志沿用 ADR-0031）。细节见 [job-timeline-spec.md](../job-timeline-spec.md) 与 spec.md §5.1。

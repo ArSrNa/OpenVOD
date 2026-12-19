@@ -1,21 +1,20 @@
 "use client";
 
-// 转码任务页（/jobs，M2；ADR-0008 队列 + ADR-0014 模板快照）：
-// 列表来自 transcode_jobs，展示状态机（排队 → 探测 → **拉取源片** → 转码 → 封装上传 → 完成/失败/取消）、
-// 模板名（取任务快照，模板被删也能追溯）、阶段进度与失败原因；
-// 操作：**取消**（立即打断：执行中的任务由 worker 收到取消请求后杀掉 ffmpeg，spec.md §5.1）、
-// **重启**（失败 / 已取消的任务清零尝试次数重新入队）与**删除**（仅终结态，支持勾选批量；
-// 只删任务记录，产物与 hls_keys 不动）。
+// 转码任务页（/jobs，M2；ADR-0008 队列 + ADR-0014 模板快照；2026-12-19 任务时间线）：
+// 列表来自 transcode_jobs，表格只展示基础信息；展开某一行后查看详情摘要、瀑布时间线
+// （react-av-timeline 的 TraceWaterfall：排队 → 探测源信息 → 拉取原片 → 转码中 → 上传封装 →
+// 完成 / 失败 / 取消）、阶段流向与下方日志；进行中的任务默认展开，已完成 / 失败 / 已取消也可展开。
+// 操作：取消（立即打断，spec.md §5.1）/ 重启（失败 / 已取消重新入队）/ 删除（仅终结态，支持勾选批量）；
 // 实时性走 SSE（/api/admin/jobs/stream，spec.md §2.1）：客户端零轮询，服务端仅在快照变化时推全量，
-// 断线由 EventSource 自动重连（重连即拿最新快照）；「耗时」列用本地时钟每秒重算，不产生请求。
-import { DeleteOutlined, FileTextOutlined, ReloadOutlined, StopOutlined, ThunderboltOutlined } from "@ant-design/icons";
+// 进行中任务的当前阶段耗时用本地时钟每秒重算，不产生请求。
+import { DeleteOutlined, ReloadOutlined, ThunderboltOutlined } from "@ant-design/icons";
 import { ProCard } from "@ant-design/pro-components";
 import { ACTIVE_JOB_STATUSES } from "@openvod/contracts";
-import { App, Button, Empty, Progress, Space, Table, Tag, Tooltip, Typography } from "antd";
+import { App, Button, Empty, Space, Table, Tag, Tooltip, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { jobActionState } from "@/lib/job-actions";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { JobLogDrawer } from "./JobLogDrawer";
+import { JobDetail } from "./JobDetail";
 import { useTableBodyHeight } from "./tableScroll";
 
 interface JobItem {
@@ -35,6 +34,11 @@ interface JobItem {
   last_error: string | null;
   created_at: string;
   started_at: string | null;
+  /** 各阶段起点（任务时间线；旧任务为 null） */
+  probing_at: string | null;
+  downloading_at: string | null;
+  encoding_at: string | null;
+  packaging_at: string | null;
   finished_at: string | null;
 }
 
@@ -85,9 +89,13 @@ export function JobsManager() {
   const [loading, setLoading] = useState(true); // 首帧快照到达前
   const [conn, setConn] = useState<ConnState>("connecting");
   const [reconnect, setReconnect] = useState(0); // 手动刷新 = 重建 SSE 连接（服务端随即回放最新快照）
-  const [now, setNow] = useState(() => Date.now()); // 仅驱动「耗时」列重算，不发请求
-  const [logJob, setLogJob] = useState<JobItem | null>(null); // 日志抽屉当前任务（null = 关闭）
+  const [now, setNow] = useState(() => Date.now()); // 驱动进行中任务的时间线 / 耗时重算，不发请求
   const [selectedIds, setSelectedIds] = useState<string[]>([]); // 勾选的任务（仅终结态可选）
+  const [expandedKeys, setExpandedKeys] = useState<string[]>([]);
+  /** 已自动展开过的进行中任务：用户手动收起后不再被 SSE 刷新反复拉开；任务终结 / 重启后重新允许 */
+  const autoExpandedRef = useRef<Set<string>>(new Set());
+  /** 没有进行中任务时，自动展开第一个已完成任务的标记（只自动做一次，用户收起后不再强行展开） */
+  const autoExpandedFirstRef = useRef(false);
 
   // SSE：连上即收到全量快照（event: jobs），之后仅在服务端观察到变化时收帧；断线自动重连
   useEffect(() => {
@@ -114,13 +122,48 @@ export function JobsManager() {
     };
   }, [reconnect]);
 
-  // 「耗时」列：存在未终结任务时用本地时钟每秒重算（纯展示，零网络请求）
+  // 存在未终结任务时用本地时钟每秒重算（纯展示，零网络请求）
   const hasActive = items.some((i) => ACTIVE.has(i.status));
   useEffect(() => {
     if (!hasActive) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [hasActive]);
+
+  // 默认展开正在进行的任务（每个任务只自动展开一次，用户手动收起后不再强行展开）；
+  // 若当前没有进行中任务（都已完成 / 失败 / 取消），默认展开列表第一个任务；
+  // 已消失的任务从展开列表移除，任务终结后清掉自动展开标记，重启后再次变成进行中时重新展开
+  useEffect(() => {
+    const alive = new Map(items.map((i) => [i.id, i]));
+    const seen = autoExpandedRef.current;
+    for (const id of [...seen]) {
+      const item = alive.get(id);
+      if (!item || !ACTIVE.has(item.status)) seen.delete(id);
+    }
+    const autoIds: string[] = [];
+    for (const item of items) {
+      if (ACTIVE.has(item.status) && !seen.has(item.id)) {
+        seen.add(item.id);
+        autoIds.push(item.id);
+      }
+    }
+    const anyActive = items.some((i) => ACTIVE.has(i.status));
+    if (anyActive) {
+      // 已有进行中任务时由进行中任务承担默认展开，不再额外展开第一个已完成任务
+      autoExpandedFirstRef.current = true;
+    } else if (items.length > 0 && !autoExpandedFirstRef.current) {
+      autoExpandedFirstRef.current = true;
+      autoIds.push(items[0]!.id);
+    }
+    setExpandedKeys((prev) => {
+      const next = prev.filter((id) => alive.has(id));
+      for (const id of autoIds) {
+        if (!next.includes(id)) next.push(id);
+      }
+      const same = next.length === prev.length && next.every((id, i) => id === prev[i]);
+      return same ? prev : next;
+    });
+  }, [items]);
 
   // 勾选项跟随最新快照：任务消失（已被删）或变成进行中（被重启 / 被认领）就移出选择，
   // 避免删除请求带上不该删的行（服务端仍会再挡一次）
@@ -212,65 +255,70 @@ export function JobsManager() {
             const skipped = body?.skipped?.length ?? 0;
             message.success(`已删除 ${deleted} 个任务${skipped ? `，${skipped} 个进行中未删除` : ""}`);
             setSelectedIds((prev) => prev.filter((id) => !ids.includes(id)));
-            if (logJob && ids.includes(logJob.id)) setLogJob(null);
           } catch (e) {
             message.error(e instanceof Error ? e.message : "删除失败");
           }
         },
       });
     },
-    [logJob, message, modal],
+    [message, modal],
   );
+
+  const rowNow = (row: JobItem): number => (ACTIVE.has(row.status) ? now : 0);
+
+  // 模板筛选选项：按当前快照里的模板名去重排序，空模板用「—」
+  const templateFilters = Array.from(
+    new Set(items.map((item) => item.template_name).filter((name): name is string => name != null)),
+  )
+    .sort((a, b) => a.localeCompare(b))
+    .map((name) => ({ text: name, value: name }));
+  if (items.some((item) => item.template_name == null)) {
+    templateFilters.push({ text: "—", value: "__none__" });
+  }
 
   const columns: ColumnsType<JobItem> = [
     {
       title: "任务",
       dataIndex: "id",
-      width: 170,
+      width: 115,
       render: (id: string) => (
         <Tooltip title={id}>
-          <Typography.Text code style={{ fontSize: 12 }}>
-            {id.slice(0, 12)}…
-          </Typography.Text>
+          <span style={{ fontSize: 12 }}>{id.slice(0, 12)}…</span>
         </Tooltip>
       ),
     },
     {
-      title: "进度",
-      dataIndex: "progress",
-      width: 140,
-      render: (progress: number | null) => {
-        // 进度只在「拉取源片 / 转码」阶段有值（其余阶段为 null，不显示误导性的空条）
-        if (progress == null) return <Typography.Text type="secondary">—</Typography.Text>;
-        return (
-          <Progress
-            percent={progress}
-            size="small"
-            status={progress >= 100 ? "success" : "active"}
-            style={{ marginBottom: 0 }}
-          />
-        );
-      },
-    },
-    {
       title: "媒资",
       key: "media",
-      width: 220,
+      width: 175,
       render: (_, row) => (
         <Space size={6} style={{ minWidth: 0 }}>
           <Typography.Text code style={{ fontSize: 12 }}>
             {row.media_id}
           </Typography.Text>
-          <Typography.Text type="secondary" ellipsis style={{ fontSize: 12, maxWidth: 130 }}>
+          <Typography.Text type="secondary" ellipsis style={{ fontSize: 12, maxWidth: 80 }}>
             {row.media_title ?? "—"}
           </Typography.Text>
         </Space>
       ),
     },
     {
+      title: "模板",
+      dataIndex: "template_name",
+      width: 110,
+      ellipsis: true,
+      filters: templateFilters,
+      filterSearch: true,
+      onFilter: (value, row) =>
+        value === "__none__" ? row.template_name == null : row.template_name === value,
+      render: (name: string | null) => name ?? "—",
+    },
+    {
       title: "状态",
       dataIndex: "status",
-      width: 130,
+      width: 115,
+      filters: Object.entries(STATUS_META).map(([value, meta]) => ({ text: meta.label, value })),
+      onFilter: (value, row) => row.status === value,
       render: (status: string, row) => {
         const meta = STATUS_META[status] ?? { color: "default", label: status };
         const st = jobActionState({
@@ -278,9 +326,17 @@ export function JobsManager() {
           leaseActive: row.lease_active,
           cancelRequested: row.cancel_requested_at != null,
         });
+        const tag =
+          status === "FAILED" && row.last_error ? (
+            <Tooltip title={row.last_error}>
+              <Tag color={meta.color}>{meta.label}</Tag>
+            </Tooltip>
+          ) : (
+            <Tag color={meta.color}>{meta.label}</Tag>
+          );
         return (
           <Space size={4}>
-            <Tag color={meta.color}>{meta.label}</Tag>
+            {tag}
             {st.cancelling && (
               <Tooltip title="取消请求已提交，正在中断执行（worker 每 2 秒轮询一次，通常数秒内完成）">
                 <Tag color="warning" style={{ marginInlineEnd: 0 }}>
@@ -300,38 +356,15 @@ export function JobsManager() {
       },
     },
     {
-      title: "模板",
-      dataIndex: "template_name",
-      width: 180,
-      ellipsis: true,
-      render: (name: string | null) => name ?? "—",
-    },
-    { title: "尝试", dataIndex: "attempts", width: 80 },
-    {
       title: "耗时",
       key: "duration",
-      width: 110,
+      width: 85,
       render: (_, row) => duration(row, now),
-    },
-    {
-      title: "失败原因",
-      dataIndex: "last_error",
-      ellipsis: true,
-      render: (err: string | null) =>
-        err ? (
-          <Tooltip title={err}>
-            <Typography.Text type="danger" style={{ fontSize: 12 }}>
-              {err}
-            </Typography.Text>
-          </Tooltip>
-        ) : (
-          "—"
-        ),
     },
     {
       title: "创建时间",
       dataIndex: "created_at",
-      width: 165,
+      width: 145,
       render: (v: string) => (
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
           {formatTime(v)}
@@ -341,7 +374,7 @@ export function JobsManager() {
     {
       title: "操作",
       key: "ops",
-      width: 240,
+      width: 150,
       render: (_, row) => {
         const st = jobActionState({
           status: row.status,
@@ -350,21 +383,18 @@ export function JobsManager() {
         });
         return (
           <Space size={0}>
-            <Button type="link" size="small" icon={<FileTextOutlined />} onClick={() => setLogJob(row)}>
-              日志
-            </Button>
             {st.canStop && (
-              <Button danger type="link" size="small" icon={<StopOutlined />} onClick={() => handleStop(row)}>
+              <Button danger type="link" size="small" onClick={() => handleStop(row)}>
                 取消
               </Button>
             )}
             {st.canRestart && (
-              <Button type="link" size="small" icon={<ReloadOutlined />} onClick={() => handleRestart(row)}>
+              <Button type="link" size="small" onClick={() => handleRestart(row)}>
                 重启
               </Button>
             )}
             {!ACTIVE.has(row.status) && (
-              <Button danger type="link" size="small" icon={<DeleteOutlined />} onClick={() => handleDelete([row.id])}>
+              <Button danger type="link" size="small" onClick={() => handleDelete([row.id])}>
                 删除
               </Button>
             )}
@@ -373,9 +403,6 @@ export function JobsManager() {
       },
     },
   ];
-
-  // 抽屉跟随 SSE 快照的最新状态（任务在抽屉打开期间终结 → 自动停止轮询）
-  const logItem = logJob ? (items.find((i) => i.id === logJob.id) ?? logJob) : null;
 
   return (
     <ProCard bordered={false}>
@@ -403,6 +430,11 @@ export function JobsManager() {
           columns={columns}
           dataSource={items}
           loading={loading}
+          expandable={{
+            expandedRowKeys: expandedKeys,
+            onExpandedRowsChange: (keys) => setExpandedKeys(keys.map(String)),
+            expandedRowRender: (row) => <JobDetail job={row} now={rowNow(row)} />,
+          }}
           rowSelection={{
             selectedRowKeys: selectedIds,
             onChange: (keys) => setSelectedIds(keys.map(String)),
@@ -411,19 +443,12 @@ export function JobsManager() {
           }}
           pagination={{ pageSize: 20, showTotal: (t) => `共 ${t} 个任务` }}
           size="middle"
-          scroll={{ x: 1460, y: bodyHeight }}
+          scroll={{ y: bodyHeight }}
           locale={{
             emptyText: <Empty description="暂无转码任务（在「媒资管理 → 更多 → 转码」发起）" />,
           }}
         />
       </div>
-
-      <JobLogDrawer
-        jobId={logItem?.id ?? null}
-        open={logItem != null}
-        active={logItem ? ACTIVE.has(logItem.status) : false}
-        onClose={() => setLogJob(null)}
-      />
     </ProCard>
   );
 }

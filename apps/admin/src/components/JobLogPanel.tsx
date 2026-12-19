@@ -1,39 +1,33 @@
 "use client";
 
-// 转码任务日志抽屉（ADR-0017 修订，2026-11-13；ADR-0031 日志落 S3）：
-// 服务端返回最近 48KB 日志尾部 + seq 版本号；打开时立即拉一次（after=0），
-// 任务未终结时按 1.5s 轮询增量（seq 未变服务端回 tail=null，不重传文本）；
-// 关闭抽屉即停——不在后台产生请求。
-import { Drawer, Empty, Typography } from "antd";
+// 转码任务内联日志面板（2026-12-19 从抽屉迁移；日志存储沿用 ADR-0031）。
+// 展开行即拉一次（after=0）；任务未终结时按 1.5s 增量轮询（seq 未变服务端回 tail=null），
+// 任务终结或收起（组件卸载）即停——收起后不产生后台请求。
+import { Empty, Typography } from "antd";
 import { useEffect, useRef, useState } from "react";
 
-export interface JobLogDrawerProps {
-  /** null = 未选中 */
-  jobId: string | null;
-  open: boolean;
-  /** 任务是否未终结（决定是否继续轮询） */
+export interface JobLogPanelProps {
+  jobId: string;
+  /** 任务是否未终结（决定是否继续增量轮询） */
   active: boolean;
-  onClose(): void;
 }
 
 const POLL_MS = 1_500;
 /** 距底部小于该值视为「跟随最新」；用户向上翻后不强行拉回 */
 const STICK_THRESHOLD_PX = 24;
 
-export function JobLogDrawer({ jobId, open, active, onClose }: JobLogDrawerProps) {
+export function JobLogPanel({ jobId, active }: JobLogPanelProps) {
   const [tail, setTail] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const preRef = useRef<HTMLPreElement>(null);
   const stickRef = useRef(true);
-  /** 已加载的任务 id 与版本号：任务终结导致 active 变化时续用增量游标，不重置文本（避免闪白） */
+  /** 已加载的任务 id 与版本号：同一任务因 active 变化重跑时保持增量，不闪白 */
   const loadedJobRef = useRef<string | null>(null);
   const seqRef = useRef(0);
 
   useEffect(() => {
-    if (!open || !jobId) return;
     let stopped = false;
-    // 切换任务才重置；同一任务因 active 变化重跑 effect 时保持增量
     const reset = loadedJobRef.current !== jobId;
     loadedJobRef.current = jobId;
     if (reset) {
@@ -70,34 +64,16 @@ export function JobLogDrawer({ jobId, open, active, onClose }: JobLogDrawerProps
       stopped = true;
       if (timer) clearInterval(timer);
     };
-  }, [open, jobId, active]);
+  }, [jobId, active]);
 
-  // 跟随最新：只有在用户本就贴着底部时才自动滚动
+  // 跟随最新：只有用户本就贴着底部时才自动滚动
   useEffect(() => {
     const el = preRef.current;
     if (el && stickRef.current) el.scrollTop = el.scrollHeight;
   }, [tail]);
 
   return (
-    <Drawer
-      open={open}
-      onClose={onClose}
-      width={760}
-      title={
-        <span>
-          任务日志
-          {jobId && (
-            <Typography.Text code style={{ marginInlineStart: 8, fontSize: 12 }}>
-              {jobId}
-            </Typography.Text>
-          )}
-        </span>
-      }
-      styles={{ body: { display: "flex", flexDirection: "column", gap: 8 } }}
-    >
-      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-        只保留最近 48KB；{active ? "任务执行中，1.5 秒刷新" : "任务已终结，已停止刷新"}
-      </Typography.Text>
+    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
       {error && (
         <Typography.Text type="danger" style={{ fontSize: 12 }}>
           {error}
@@ -111,7 +87,7 @@ export function JobLogDrawer({ jobId, open, active, onClose }: JobLogDrawerProps
             stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_THRESHOLD_PX;
           }}
           style={{
-            flex: 1,
+            height: 280,
             margin: 0,
             overflow: "auto",
             padding: 12,
@@ -128,10 +104,11 @@ export function JobLogDrawer({ jobId, open, active, onClose }: JobLogDrawerProps
         </pre>
       ) : (
         <Empty
-          style={{ marginTop: 48 }}
-          description={loading ? "加载中…" : "暂无日志（任务尚未被 Worker 认领，或日志尚未写入）"}
+          image={Empty.PRESENTED_IMAGE_SIMPLE}
+          style={{ padding: "16px 0" }}
+          description={loading ? "加载中…" : "暂无日志"}
         />
       )}
-    </Drawer>
+    </div>
   );
 }

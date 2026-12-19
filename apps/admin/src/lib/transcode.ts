@@ -12,8 +12,10 @@ import {
   type DashboardStats,
 } from "@openvod/contracts";
 import { getDb } from "@openvod/db";
+import { deleteJobLog, readJobLog } from "@openvod/transcode-runner";
 import { NextResponse } from "next/server";
 import { apiError } from "./api";
+import { getStorage } from "./storage";
 import { assertMediaId, resolveOriginalKey } from "./media";
 import { getTemplate } from "./templates";
 import { getWatermark } from "./watermarks";
@@ -339,6 +341,7 @@ export async function deleteTranscodeJobs(
   const res = await db.transcodeJob.deleteMany({
     where: { id: { in: deletable }, status: { notIn: [...ACTIVE_JOB_STATUSES] } },
   });
+  let deletedIds = deletable;
   if (res.count !== deletable.length) {
     const left: Array<{ id: string }> = await db.transcodeJob.findMany({
       where: { id: { in: deletable } },
@@ -348,12 +351,17 @@ export async function deleteTranscodeJobs(
     for (const id of deletable) {
       if (stillThere.has(id)) skipped.push({ id, reason: "任务刚刚开始执行，未删除" });
     }
+    deletedIds = deletable.filter((id) => !stillThere.has(id));
   }
+  // 日志对象随任务删除尽力清理（ADR-0031；失败不影响删除结果，生命周期规则兜底）
+  const storage = await getStorage().catch(() => null);
+  if (storage) await Promise.all(deletedIds.map((id) => deleteJobLog(storage, id)));
   return { deleted: res.count, skipped };
 }
 
 /**
- * 任务日志尾部（ADR-0017 修订，2026-11-13）：Worker 每 2s 覆盖写 log_tail 并把 log_seq +1。
+ * 任务日志尾部（ADR-0017 修订，2026-11-13；ADR-0031 改 S3）：Worker / 本地执行器每 2s 覆盖写
+ * logs/{jobId}.json；旧任务回退读取 transcode_jobs 的 log_tail / log_seq。
  * 客户端带 after=<上次 seq>；未变化时 tail 为 null（不回传 48KB 文本）。
  * 日志是诊断数据、非事实源：任务不存在以外的读取失败按空处理（下一次轮询自愈）。
  */
@@ -362,9 +370,17 @@ export async function getTranscodeJobLogs(
   after = 0,
 ): Promise<z.infer<typeof TranscodeJobLogsResponse>> {
   const row = await db.transcodeJob
-    .findUnique({ where: { id }, select: { logSeq: true, logTail: true } })
+    .findUnique({ where: { id }, select: { id: true, logSeq: true, logTail: true } })
     .catch(() => null);
   if (!row) throw new TranscodeError("not_found", `任务不存在：${id}`, 404);
+
+  const storage = await getStorage().catch(() => null);
+  const stored = storage ? await readJobLog(storage, id) : null;
+  if (stored) {
+    return { seq: stored.seq, tail: stored.seq > after ? stored.tail : null };
+  }
+
+  // 旧任务兼容：日志对象不存在时回退数据库列（新任务不再写入这两列）
   const seq = row.logSeq ?? 0;
   return { seq, tail: seq > after ? (row.logTail ?? "") : null };
 }

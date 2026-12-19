@@ -9,4 +9,5 @@ export * from "./key-files";
 export * from "./source-download";
 export * from "./source-fetch";
 export * from "./job-log";
+export * from "./log-store";
 export * from "./runner";

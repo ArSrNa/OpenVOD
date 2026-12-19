@@ -62,4 +62,12 @@ export async function register(): Promise<void> {
   } catch (e) {
     console.error(`[admin] 本地转码执行器启动失败：${(e as Error).message}`);
   }
+
+  // ADR-0031：状态探测开启时在后台启动探测循环；未开启为空操作。
+  try {
+    const { syncStatusProbeRunner } = await import("./lib/status-probe-runner");
+    await syncStatusProbeRunner();
+  } catch (e) {
+    console.warn(`[admin] 状态探测启动失败：${(e as Error).message}`);
+  }
 }

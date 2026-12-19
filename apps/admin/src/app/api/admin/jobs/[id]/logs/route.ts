@@ -1,5 +1,5 @@
 // /api/admin/jobs/{id}/logs：转码任务日志尾部（ADR-0017 修订，2026-11-13）
-// 数据来源是 Worker 覆盖写的 transcode_jobs.log_tail（环形 48KB）+ log_seq 版本号：
+// 数据来源是 logs/{jobId}.json（ADR-0031，旧任务回退 transcode_jobs.log_tail）+ seq 版本号：
 // 客户端带 after=<上次 seq>，未变化时 tail 为 null —— 轮询不重复回传整段文本。
 // 为什么不做 SSE 推日志：管理端已有的任务 SSE 只推列表快照（变化才广播），
 // 日志是高频追加，混进去会让每帧都携带全部任务文本；独立轮询按需拉、关闭抽屉即停。

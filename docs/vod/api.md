@@ -313,7 +313,7 @@ submit 时水印内容**现读现快照**进 `transcode_jobs.template_snapshot.w
 | `POST /api/admin/jobs/{id}/stop` | — | `200 {id, status, cancelling}`：未执行（QUEUED / 租约过期）→ 直接 `status="CANCELLED"`；执行中 → 只写 `cancel_requested_at`、`cancelling=true`（worker 2s 内中断并落 `CANCELLED`） | `404`；`409` 已终结 / 取消请求已在等待中 |
 | `DELETE /api/admin/jobs` | `{ids: string[]}`（1–200，去重；**仅非进行中** DONE / FAILED / CANCELLED 可删） | `200 {deleted, skipped[]}`：`skipped` = `{id, reason}`（进行中 / 不存在），不整体失败；只删任务行，产物与 `hls_keys` 不动 | `400` 参数不合法或空数组；`500` |
 | `POST /api/admin/jobs/{id}/restart` | — | `200 {id, status:"QUEUED"}`（`attempts=0`、清 `cancel_requested_at` / 错误 / 租约）；仅 `FAILED` / `CANCELLED` 可重启。`template_snapshot` 按**当前**模板与水印重建（2026-11-15，ADR-0014 补充）：模板 / 水印已删则沿用入队时快照；新模板配置非法 → `400`；CEK 轮换任务模板改不加密 → `409`。审计 detail 记 `snapshot: refreshed\|kept` | `404`；`400`；`409` 不可重启 |
-| `GET /api/admin/jobs/{id}/logs?after=<seq>` | 查询参数 `after`（上次拿到的 `log_seq`，缺省 0） | `200 {seq, tail}`：Worker 每 2s 覆盖写 `transcode_jobs.log_tail`（最近 48KB）并 `log_seq+1`；`seq` 未变时 `tail=null`（不重传文本）；`no-store` | `404` 任务不存在 |
+| `GET /api/admin/jobs/{id}/logs?after=<seq>` | 查询参数 `after`（上次拿到的 `seq`，缺省 0） | `200 {seq, tail}`：Worker / 管理端本机执行器每 2s 有变化才覆盖写 `logs/{jobId}.json`（最近 48KB）并递增 `seq`（ADR-0031）；旧任务对象缺失时回退 `transcode_jobs.log_tail` / `log_seq`；`seq` 未变时 `tail=null`（不重传文本）；`no-store` | `404` 任务不存在 |
 
 ---
 
@@ -347,8 +347,10 @@ submit 时水印内容**现读现快照**进 `transcode_jobs.template_snapshot.w
 | 端点 | 请求 | 成功响应 | 主要错误 |
 |---|---|---|---|
 | `GET /api/admin/stats` | — | `200 {media{total,ready,not_ingested}, jobs{active,queued,probing,downloading,encoding,packaging}, users{total,active,disabled}, storage{used_bytes}, subtitles{total,media_count}, products{total,media_count}, metadata{total,probe,custom,other}}` | `500` |
-| `GET /api/admin/settings?group=<playback\|storage\|delivery\|login\|security\|worker>` | — | `200 {group, revision, fields[{key,label,value\|null,source:"db"\|"env"\|"default",secret,configured,overridden}], restart_required[]}`（`secret` 字段 `value` 恒 `null`）；`group=playback` 另附兼容字段 `playback_base_url` / `env_public_base_url` | `400` 未知分组；`500` |
+| `GET /api/admin/settings?group=<playback\|storage\|delivery\|login\|security\|worker\|probe>` | — | `200 {group, revision, fields[{key,label,value\|null,source:"db"\|"env"\|"default",secret,configured,overridden}], restart_required[]}`（`secret` 字段 `value` 恒 `null`）；`group=playback` 另附兼容字段 `playback_base_url` / `env_public_base_url` | `400` 未知分组；`500` |
 | `PUT /api/admin/settings` | `Content-Type: application/json`；`{group, revision, values{key:value}}`（≤64 KiB；兼容旧调用 `{playback_base_url}`） | `200` 同 GET 结构 | `400` 未知分组 / 缺 revision / 未登记键 / 无修改 / 约束不满足；`403` Origin 或 `sec-fetch-site: cross-site`；`409` revision 冲突；`413` / `415`；`500` |
+| `GET /api/admin/status-probe?hours=<1..24>` | 查询参数 `hours`（默认 24） | `200 StatusProbeResponse`：`{enabled, interval_sec, delivery{status,checked_at,latency_ms,error}, worker{status,supported,checked_at,latency_ms,error,last_seen_at}, history{delivery[],worker[]}}`；`interval_sec` 为探测设置里的当前间隔（5–600，默认 300）；样本 = `{at, ok, latency_ms\|null, error\|null}`；`status ∈ ok\|down\|unknown\|unsupported`；Worker 仅 `transcode_executor=worker` 且 `worker_mode=resident` 时 `supported=true`；只保留最近 24 小时数据；`no-store` | `500` |
+| `POST /api/admin/status-probe` | 无请求体（需开启状态探测） | `200 StatusProbeResponse`：立即探测一次并返回最新状态与历史 | `400` 未开启 / 未配置存储；`403` Origin 或 `sec-fetch-site: cross-site`；`500` |
 
 分组字段：`playback`（`playback_base_url, jwt_ttl_sec, playback_session_ttl_sec, playback_manifest_ttl_sec,
 playback_subtitle_ttl_sec, cors_origins, delivery_preview_username, delivery_preview_password`）、
@@ -365,7 +367,8 @@ storage_custom_signer`——CDN 加速与资产 URL 签名方式（ADR-0019）�
 校验加速域名与边缘密钥齐备）、`login`（`oidc_issuer, oidc_client_id, oidc_client_secret`；
 登录方式与「重置登录密码」UI 同页维护，密码走 better-auth `/api/auth/change-password`）、
 `security`（`admin_base_url, admin_trusted_origins, admin_session_ttl_sec, url_sign_key_kid, url_sign_key_hex,
-better_auth_secret`）、`worker`（`worker_poll_interval_ms, worker_lease_ms, worker_max_attempts, media_id_length`）。
+better_auth_secret`）、`probe`（**探测设置**：`status_probe_enabled, status_probe_interval_sec`，ADR-0031，概览页状态探测卡片与 `/settings/probe` 共用）、
+`worker`（`worker_poll_interval_ms, worker_lease_ms, worker_max_attempts, media_id_length`）。
 敏感值经 MK 封装后入库；写入审计 `settings.update`（secret 值标记 `[redacted]`）。
 
 ### 1.9 生命周期 Hook（ADR-0027）

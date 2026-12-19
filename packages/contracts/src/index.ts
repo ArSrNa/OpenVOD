@@ -584,9 +584,9 @@ export const TranscodeJobDTO = z.object({
 });
 
 /**
- * 任务日志尾部（管理端「日志」抽屉；ADR-0017 修订）。
- * Worker 每 2s 覆盖写 `transcode_jobs.log_tail` 并把 `log_seq` +1；客户端带 after=<上次 seq>，
- * 未变化时 tail 为 null（不回传 48KB 文本）。
+ * 任务日志尾部（管理端「日志」抽屉；ADR-0017 修订 / ADR-0031）。
+ * Worker / 管理端本机执行器每 2s 有变化才覆盖写 `logs/{jobId}.json` 并递增 seq；
+ * 客户端带 after=<上次 seq>，未变化时 tail 为 null（不回传 48KB 文本）。
  */
 export const TranscodeJobLogsResponse = z.object({
   seq: z.number().int(),
@@ -1141,6 +1141,51 @@ export const DashboardStatsResponse = z.object({
 });
 
 export type DashboardStats = z.infer<typeof DashboardStatsResponse>;
+
+// ---- 状态探测（ADR-0031；仅管理端使用，不生成 Go struct） ----
+
+export const StatusProbeServiceSchema = z.enum(["delivery", "worker"]);
+export type StatusProbeService = z.infer<typeof StatusProbeServiceSchema>;
+
+export const StatusProbeSampleSchema = z.object({
+  at: z.number().int(),
+  ok: z.boolean(),
+  latency_ms: z.number().nonnegative().nullable(),
+  /** 失败原因代码；正常为 null */
+  error: z.string().nullable(),
+});
+export type StatusProbeSample = z.infer<typeof StatusProbeSampleSchema>;
+
+export const StatusProbeStateSchema = z.enum(["ok", "down", "unknown", "unsupported"]);
+export type StatusProbeState = z.infer<typeof StatusProbeStateSchema>;
+
+export const StatusProbeLatestSchema = z.object({
+  status: StatusProbeStateSchema,
+  checked_at: z.number().int().nullable(),
+  latency_ms: z.number().nonnegative().nullable(),
+  error: z.string().nullable(),
+});
+export type StatusProbeLatest = z.infer<typeof StatusProbeLatestSchema>;
+
+export const StatusProbeResponse = z.object({
+  enabled: z.boolean(),
+  interval_sec: z.number().int().positive(),
+  delivery: StatusProbeLatestSchema,
+  worker: StatusProbeLatestSchema.extend({
+    supported: z.boolean(),
+    last_seen_at: z.number().int().nullable(),
+  }),
+  history: z.object({
+    delivery: z.array(StatusProbeSampleSchema),
+    worker: z.array(StatusProbeSampleSchema),
+  }),
+});
+export type StatusProbeResponse = z.infer<typeof StatusProbeResponse>;
+
+/** 状态探测开关（状态页 / 设置接口共用） */
+export const StatusProbeToggleRequest = z.object({
+  enabled: z.boolean(),
+});
 
 // ---- 生命周期 Hook（ADR-0027；仅管理端使用，不生成 Go struct） ----
 

@@ -20,7 +20,13 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHttpWorker } from "./http-mode";
-import { loadWorkerMode, loadWorkerSettings, pingDb } from "./settings";
+import {
+  loadWorkerMode,
+  loadWorkerSettings,
+  loadWorkerStatusProbeEnabled,
+  pingDb,
+} from "./settings";
+import { createWorkerHeartbeat } from "./status-heartbeat";
 
 interface ToolCheck {
   name: string;
@@ -202,9 +208,17 @@ if (mode === "http" || mode === "invoked") {
   console.log(
     `[worker] polling every ${pollIntervalMs}ms（lease ${boot.leaseMs}ms，最大尝试 ${boot.maxAttempts} 次）`,
   );
+  // 状态探测（ADR-0031）：常驻模式心跳独立于轮询循环，长任务转码期间也能持续上报
+  const heartbeat = createWorkerHeartbeat({
+    getStorage: () => storage,
+    isEnabled: loadWorkerStatusProbeEnabled,
+    onError: (e) => console.warn(`[worker] 状态心跳写入失败：${e.message}`),
+  });
+  heartbeat.start();
   while (running) {
     await drain().catch((e) => console.error("[worker] tick error:", (e as Error).message));
     await Bun.sleep(pollIntervalMs);
   }
+  heartbeat.stop();
   console.log("[worker] bye");
 }

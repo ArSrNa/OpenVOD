@@ -42,6 +42,7 @@ import {
 import { mergeCustomData, parseMediaTags, serializeCustomData } from "./custom-metadata";
 import { getDb } from "@openvod/db";
 import { ACTIVE_JOB_STATUSES } from "@openvod/contracts";
+import { deleteJobLog } from "@openvod/transcode-runner";
 import type {
   DashboardStats,
   MediaCustomMetadataDTO,
@@ -1023,6 +1024,10 @@ export async function deleteMedia(
         sourceKey: row.sourceKey ?? "",
       }
     : null;
+  // 任务日志对象（ADR-0031）随媒资级联清理；先记下任务 ID，DB 删除后尽力删对象
+  const jobIds: Array<{ id: string }> = await db.transcodeJob
+    .findMany({ where: { mediaId: id }, select: { id: true } })
+    .catch(() => [] as Array<{ id: string }>);
 
   // 存储侧先删（DELETE 幂等，失败可整体重试；DB-only 残行不影响列表展示，spec.md §1.4）
   const originalKey = row?.sourceKey ?? (await findOriginalKey(id));
@@ -1049,6 +1054,7 @@ export async function deleteMedia(
   } catch (e) {
     throw new MediaError("internal", `数据库删除失败：${(e as Error).message}`, 500);
   }
+  await Promise.all(jobIds.map((j) => deleteJobLog(storage, j.id)));
   return { removed, key_removed: keyRemoved, media };
 }
 

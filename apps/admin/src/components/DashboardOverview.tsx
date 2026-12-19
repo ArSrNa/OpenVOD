@@ -19,6 +19,7 @@ import { Button, Space, Statistic, Typography } from "antd";
 import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
+import { StatusProbePanel } from "./StatusProbePanel";
 
 interface StatItem {
   key: string;
@@ -178,6 +179,7 @@ export function DashboardOverview() {
           ))}
         </div>
       </ProCard>
+      <StatusProbePanel />
     </div>
   );
 }

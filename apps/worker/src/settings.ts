@@ -96,6 +96,12 @@ export async function pingDb(): Promise<void> {
   await db.$queryRaw`SELECT 1`;
 }
 
+/** 状态探测开关（ADR-0031）：与其余设置共用 30s 快照，常驻 Worker 心跳循环读取 */
+export async function loadWorkerStatusProbeEnabled(): Promise<boolean> {
+  const { values } = await loadRaw();
+  return pick(values, "status_probe_enabled", "STATUS_PROBE_ENABLED").toLowerCase() === "true";
+}
+
 export async function loadWorkerSettings(): Promise<WorkerSettings> {
   const { values, secret } = await loadRaw();
   const endpoint = pick(values, "s3_endpoint", "S3_ENDPOINT");

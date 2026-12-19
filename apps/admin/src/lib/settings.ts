@@ -14,6 +14,9 @@ import {
   DEFAULTS,
   MEDIA_ID_CONFIG,
   resolveMediaIdLength,
+  STATUS_PROBE_INTERVAL_DEFAULT_SEC,
+  STATUS_PROBE_INTERVAL_MAX_SEC,
+  STATUS_PROBE_INTERVAL_MIN_SEC,
   type SettingSecretKey,
 } from "@openvod/shared";
 import { parseMasterKeys, pickWrappingMasterKey, unwrap, wrap } from "@openvod/crypto";
@@ -277,6 +280,18 @@ const PLAIN_META: Record<string, { env?: string; validate: Validator } | undefin
     env: "TRANSCODE_EXECUTOR",
     validate: enumValidator("转码执行方", ["worker", "admin"]),
   },
+  [SETTING_KEYS.statusProbeEnabled]: {
+    env: "STATUS_PROBE_ENABLED",
+    validate: enumValidator("状态探测开关", ["true", "false"]),
+  },
+  [SETTING_KEYS.statusProbeIntervalSec]: {
+    env: "STATUS_PROBE_INTERVAL_SEC",
+    validate: intValidator(
+      "探测间隔",
+      STATUS_PROBE_INTERVAL_MIN_SEC,
+      STATUS_PROBE_INTERVAL_MAX_SEC,
+    ),
+  },
   [SETTING_KEYS.adminBaseUrl]: { env: "ADMIN_BASE_URL", validate: urlValidator("管理端基址") },
   [SETTING_KEYS.adminTrustedOrigins]: { env: "ADMIN_TRUSTED_ORIGINS", validate: trustedOriginsValidator() },
   [SETTING_KEYS.adminSessionTtlSec]: {
@@ -498,7 +513,20 @@ export interface SettingsSnapshot {
   manifestTtlSec: number;
   subtitleTtlSec: number;
   corsOrigins: string[];
-  worker: { pollIntervalMs: number; leaseMs: number; maxAttempts: number };
+  worker: {
+    pollIntervalMs: number;
+    leaseMs: number;
+    maxAttempts: number;
+    /** resident | http | invoked（ADR-0017） */
+    mode: "resident" | "http" | "invoked";
+    /** worker | admin（ADR-0029） */
+    executor: "worker" | "admin";
+  };
+  statusProbe: {
+    enabled: boolean;
+    /** 探测间隔（秒） */
+    intervalSec: number;
+  };
   admin: {
     baseUrl: string;
     trustedOrigins: string;
@@ -522,6 +550,11 @@ export function bustCache(): void {
 function toInt(v: string, fallback: number): number {
   const n = Number(v);
   return Number.isInteger(n) && n > 0 ? n : fallback;
+}
+
+function normalizeWorkerMode(v: string): "resident" | "http" | "invoked" {
+  const mode = v.trim().toLowerCase();
+  return mode === "http" || mode === "invoked" ? mode : "resident";
 }
 
 function buildSettingsSnapshot(rows: Array<{ key: string; value: string }>): SettingsSnapshot {
@@ -584,6 +617,21 @@ function buildSettingsSnapshot(rows: Array<{ key: string; value: string }>): Set
       pollIntervalMs: toInt(get(SETTING_KEYS.workerPollIntervalMs), 2000),
       leaseMs: toInt(get(SETTING_KEYS.workerLeaseMs), 60_000),
       maxAttempts: toInt(get(SETTING_KEYS.workerMaxAttempts), 3),
+      mode: normalizeWorkerMode(get(SETTING_KEYS.workerMode)),
+      executor: get(SETTING_KEYS.transcodeExecutor) === "admin" ? "admin" : "worker",
+    },
+    statusProbe: {
+      enabled: get(SETTING_KEYS.statusProbeEnabled).toLowerCase() === "true",
+      intervalSec: Math.min(
+        STATUS_PROBE_INTERVAL_MAX_SEC,
+        Math.max(
+          STATUS_PROBE_INTERVAL_MIN_SEC,
+          toInt(
+            get(SETTING_KEYS.statusProbeIntervalSec),
+            STATUS_PROBE_INTERVAL_DEFAULT_SEC,
+          ),
+        ),
+      ),
     },
     admin: {
       baseUrl: get(SETTING_KEYS.adminBaseUrl).replace(/\/+$/, ""),
@@ -601,9 +649,13 @@ function buildSettingsSnapshot(rows: Array<{ key: string; value: string }>): Set
   return snap;
 }
 
-const settingsCache = snapshotCache(async () => buildSettingsSnapshot(
+// 快照缓存挂到 globalThis：Next.js 各路由 / instrumentation 的模块实例各有一份，
+// 不共享会导致保存设置后的 bustCache 清不掉其它路由手里的旧快照。
+const SETTINGS_CACHE_KEY = Symbol.for("openvod.settingsCache");
+const settingsGlobal = globalThis as unknown as Record<symbol, ReturnType<typeof snapshotCache<SettingsSnapshot>> | undefined>;
+const settingsCache = (settingsGlobal[SETTINGS_CACHE_KEY] ??= snapshotCache(async () => buildSettingsSnapshot(
   await database().systemSetting.findMany({ select: { key: true, value: true } }),
-), CACHE_TTL_MS);
+), CACHE_TTL_MS));
 
 /** 30s 快照；运行期故障沿用最后有效值，冷启动无快照才尝试 env 兜底。 */
 export async function getSettingsSnapshot(): Promise<SettingsSnapshot> {

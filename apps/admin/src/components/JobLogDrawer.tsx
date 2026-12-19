@@ -1,8 +1,8 @@
 "use client";
 
-// 转码任务日志抽屉（ADR-0017 修订，2026-11-13）：
-// 数据来自 Worker 每 2s 覆盖写的 transcode_jobs.log_tail（最近 48KB）+ log_seq 版本号。
-// 打开时立即拉一次（after=0），任务未终结时按 1.5s 轮询增量（seq 未变服务端回 tail=null，不重传文本）；
+// 转码任务日志抽屉（ADR-0017 修订，2026-11-13；ADR-0031 日志落 S3）：
+// 服务端返回最近 48KB 日志尾部 + seq 版本号；打开时立即拉一次（after=0），
+// 任务未终结时按 1.5s 轮询增量（seq 未变服务端回 tail=null，不重传文本）；
 // 关闭抽屉即停——不在后台产生请求。
 import { Drawer, Empty, Typography } from "antd";
 import { useEffect, useRef, useState } from "react";
@@ -96,7 +96,7 @@ export function JobLogDrawer({ jobId, open, active, onClose }: JobLogDrawerProps
       styles={{ body: { display: "flex", flexDirection: "column", gap: 8 } }}
     >
       <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-        只保留最近 48KB（Worker 每 2 秒覆盖写一次）；{active ? "任务执行中，1.5 秒刷新" : "任务已终结，已停止刷新"}
+        只保留最近 48KB；{active ? "任务执行中，1.5 秒刷新" : "任务已终结，已停止刷新"}
       </Typography.Text>
       {error && (
         <Typography.Text type="danger" style={{ fontSize: 12 }}>

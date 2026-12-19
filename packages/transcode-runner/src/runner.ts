@@ -7,6 +7,7 @@ import { dispatchHookEvent } from "@openvod/hooks/runner";
 import type { StorageAdapter } from "@openvod/storage";
 import { executeClaimedJob, JobCancelledError, type SourceUrlResolver } from "./executor";
 import { createJobLogSink } from "./job-log";
+import { createStorageJobLogWriter } from "./log-store";
 import type { MediaKeyStore } from "./media-key-store";
 import type { MediaStore } from "./media-store";
 import type { SettledJob, TranscodeJobRow, TranscodeJobStore } from "./job-store";
@@ -92,8 +93,9 @@ export async function runTranscodeOnce(deps: TranscodeRunnerDeps, jobId?: string
     return false;
   }
 
+  const logWriter = createStorageJobLogWriter(deps.storage, job.id);
   const sink = createJobLogSink({
-    write: (tail) => deps.jobStore.writeLog(job.id, tail),
+    write: (tail) => logWriter.write(tail),
     onError: (e) => console.warn(`[${prefix}] 日志写入失败：${(e as Error).message}`),
   });
   const say = (msg: string) => {

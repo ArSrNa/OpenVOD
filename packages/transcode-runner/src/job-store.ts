@@ -61,6 +61,7 @@ export interface TranscodeJobStore {
   /** 是否已请求取消（管理端写 cancel_requested_at，或已被置 CANCELLED）；执行期轮询此接口 */
   isCancelRequested(id: string): Promise<boolean>;
   /** 覆盖写任务日志尾部（有界环形文本），返回新版本号 log_seq（每次写入 +1） */
+  /** @deprecated 日志已迁 S3（ADR-0031），保留接口供旧调用方 / 兼容；新代码用 log-store */
   writeLog(id: string, tail: string): Promise<number>;
 }
 

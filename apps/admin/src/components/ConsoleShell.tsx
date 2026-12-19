@@ -64,6 +64,7 @@ const SETTINGS_CHILDREN = [
   { key: "/settings/login", label: "登录设置" },
   { key: "/settings/security", label: "安全设置" },
   { key: "/settings/worker", label: "任务设置" },
+  { key: "/settings/probe", label: "探测设置" },
   { key: "/settings/appearance", label: "外观设置" },
 ];
 
@@ -96,6 +97,7 @@ const ROUTE_PAGES = new Set([
   "/settings/login",
   "/settings/security",
   "/settings/worker",
+  "/settings/probe",
   "/settings/appearance",
   "/about",
 ]);

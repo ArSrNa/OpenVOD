@@ -276,6 +276,8 @@ DELIVERY_PUBLIC_BASE_URL=""                      # 「分发端公开地址」�
 | `WORKER_NOTIFY_URL` | worker 为 http / invoked 模式时必配 | 空 | admin 门铃目标：发起转码 / 重启后 `POST {URL}/wake`（ADR-0017），限时等待 ≤5s 再返回 202；失败仅告警，任务留存队列。也可在「系统设置 → 任务设置」配置（DB > env） |
 | `WORKER_NOTIFY_SECRET` | 同上 | 空 | `/wake` Bearer 密钥（admin 发通知用；worker 侧 http 模式必填）。「系统设置」里对应键 `worker_notify_secret` 为 MK 封装存储 |
 | `TRANSCODE_EXECUTOR` | 否 | `worker` | 转码执行方（ADR-0029）：`worker` = 现状；`admin` = 管理端后台单实例串行执行，不依赖 Worker，二者不能同时运行。任务设置页的「转码推送模式 → 本机转码」写入该键；也可单独用 env 配置（DB > env） |
+| `STATUS_PROBE_ENABLED` | 否 | `false` | 状态探测开关（ADR-0031）兜底值；概览页状态卡片「开启」写入 `status_probe_enabled`（DB > env）。关闭时不探测、不写探测样本、常驻 Worker 不写心跳 |
+| `STATUS_PROBE_INTERVAL_SEC` | 否 | `300` | 状态探测间隔（秒，5–600）兜底值；系统设置「探测设置」页 `/settings/probe` 写入 `status_probe_interval_sec`（DB > env） |
 | `ADMIN_JOBS_ROOT` | admin 本地模式建议配置 | `os.tmpdir()/openvod-jobs` | 管理端本地转码的任务临时目录根，需放得下源片 + 全档产物峰值；compose 默认挂 `.run/admin-jobs` |
 | `OIDC_ISSUER` | 否 | 空 | 通用 OIDC（genericOAuth）。空 = 仅本地邮箱密码登录 |
 | `OIDC_CLIENT_ID` | OIDC 时必填 | 空 | OIDC 客户端 ID |

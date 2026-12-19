@@ -48,6 +48,8 @@ export const STORAGE_PARTITIONS = {
   cover: "cover", // 封面与图片资产
   metadata: "metadata", // 元数据（probe / 业务扩展）
   watermark: "watermark", // 水印图片（按水印模板 ID 组织，平台级模板资产，spec.md §10.2）
+  logs: "logs", // 转码任务日志尾部（临时诊断数据，ADR-0031）
+  status: "status", // 状态探测结果与 Worker 心跳（临时运行数据，ADR-0031）
 } as const;
 
 export type StoragePartition = (typeof STORAGE_PARTITIONS)[keyof typeof STORAGE_PARTITIONS];
@@ -77,7 +79,29 @@ export const STORAGE_KEYS = {
   metadataCustom: (mediaId: string) => `metadata/${mediaId}/custom.json`,
   // watermark：水印图片按**水印模板 ID**组织（非媒资 ID；平台级模板资产，spec.md §10.2）
   watermark: (templateId: string, ext: string) => `watermark/${templateId}.${ext}`,
+  // logs：转码任务日志尾部（单任务单对象覆盖写，ADR-0031；不占数据库）
+  jobLog: (jobId: string) => `logs/${jobId}.json`,
+  // status：状态探测（ADR-0031）——Worker 常驻心跳 + 按小时分桶的探测样本
+  statusWorkerHeartbeat: "status/heartbeat/worker.json",
+  statusProbeHour: (service: "delivery" | "worker", hourKey: string) =>
+    `status/probe/${service}/${hourKey}.json`,
 } as const;
+
+// ---- 状态探测（ADR-0031） ----
+/** 探测间隔默认值 / 取值范围（秒），系统设置「探测设置」可调 */
+export const STATUS_PROBE_INTERVAL_DEFAULT_SEC = 300;
+export const STATUS_PROBE_INTERVAL_MIN_SEC = 5;
+export const STATUS_PROBE_INTERVAL_MAX_SEC = 600;
+/** 常驻 Worker 覆盖写心跳的间隔 */
+export const STATUS_PROBE_WORKER_HEARTBEAT_MS = 15_000;
+/** 超过这么久未更新心跳判定 Worker 离线（3 个心跳周期） */
+export const STATUS_PROBE_WORKER_OFFLINE_MS = 45_000;
+/** 探测历史默认查询窗口（小时） */
+export const STATUS_PROBE_HISTORY_DEFAULT_HOURS = 24;
+/** 探测历史单次查询上限（小时）；探测数据只保留最近 24 小时 */
+export const STATUS_PROBE_HISTORY_MAX_HOURS = 24;
+/** 探测历史保留时长（小时，应用清理超过该窗口的小时对象） */
+export const STATUS_PROBE_HISTORY_RETENTION_HOURS = 24;
 
 // ---- proceed 分区的产物目录识别（spec.md §1.3/§1.4） ----
 /** 模板 ID 形状：Prisma cuid（`c` + 20 位以上小写字母数字）——用它区分「模板产物目录」与旧布局目录 */
@@ -415,6 +439,10 @@ export const SETTING_KEYS = {
   workerNotifySecret: "worker_notify_secret",
   /** 转码执行方（ADR-0029）：worker（默认）| admin（管理端进程本地串行执行） */
   transcodeExecutor: "transcode_executor",
+  /** 状态探测开关（ADR-0031）：默认关闭；关闭时管理端不探测、Worker 不写心跳 */
+  statusProbeEnabled: "status_probe_enabled",
+  /** 状态探测间隔（秒，ADR-0031）：系统设置「探测设置」可调 */
+  statusProbeIntervalSec: "status_probe_interval_sec",
   // ---- 管理端 ----
   adminBaseUrl: "admin_base_url",
   adminTrustedOrigins: "admin_trusted_origins",
@@ -470,6 +498,8 @@ export const SETTING_DEFAULTS: Record<string, string> = {
   [SETTING_KEYS.workerLeaseMs]: "60000",
   [SETTING_KEYS.workerMaxAttempts]: "3",
   [SETTING_KEYS.transcodeExecutor]: "worker",
+  [SETTING_KEYS.statusProbeEnabled]: "false",
+  [SETTING_KEYS.statusProbeIntervalSec]: "300",
   [SETTING_KEYS.adminSessionTtlSec]: "28800",
   [SETTING_KEYS.mediaIdLength]: "8",
 } as const;

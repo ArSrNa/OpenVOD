@@ -1,4 +1,9 @@
-import { MEDIA_ID_CONFIG, SETTING_TTL_LIMITS } from "@openvod/shared";
+import {
+  MEDIA_ID_CONFIG,
+  SETTING_TTL_LIMITS,
+  STATUS_PROBE_INTERVAL_MAX_SEC,
+  STATUS_PROBE_INTERVAL_MIN_SEC,
+} from "@openvod/shared";
 
 export interface SettingField {
   key: string;
@@ -91,6 +96,20 @@ export const SETTINGS_GROUPS = {
       { key: "url_sign_key_kid", label: "播放签名密钥 ID", type: "text", help: "签名密钥的版本标识；改了已发出的播放链接会失效" },
       { key: "url_sign_key_hex", label: "播放 URL 签名密钥", type: "secret", help: "64 位十六进制（openssl rand -hex 32）；换了旧链接全部失效" },
       { key: "better_auth_secret", label: "管理端会话密钥", type: "secret", help: "至少 32 字符；换了所有管理员需重新登录" },
+    ],
+  },
+  probe: {
+    title: "探测设置",
+    fields: [
+      { key: "status_probe_enabled", label: "状态探测", type: "boolean", help: "仅常驻轮询模式支持探测 Worker；其他模式下不探测 Worker" },
+      {
+        key: "status_probe_interval_sec",
+        label: "探测间隔（秒）",
+        type: "number",
+        min: STATUS_PROBE_INTERVAL_MIN_SEC,
+        max: STATUS_PROBE_INTERVAL_MAX_SEC,
+        help: `范围 ${STATUS_PROBE_INTERVAL_MIN_SEC}–${STATUS_PROBE_INTERVAL_MAX_SEC} 秒`,
+      },
     ],
   },
   worker: {

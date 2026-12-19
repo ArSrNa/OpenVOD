@@ -94,6 +94,8 @@ export function JobsManager() {
   const [expandedKeys, setExpandedKeys] = useState<string[]>([]);
   /** 已自动展开过的进行中任务：用户手动收起后不再被 SSE 刷新反复拉开；任务终结 / 重启后重新允许 */
   const autoExpandedRef = useRef<Set<string>>(new Set());
+  /** 没有进行中任务时，自动展开第一个已完成任务的标记（只自动做一次，用户收起后不再强行展开） */
+  const autoExpandedFirstRef = useRef(false);
 
   // SSE：连上即收到全量快照（event: jobs），之后仅在服务端观察到变化时收帧；断线自动重连
   useEffect(() => {
@@ -129,21 +131,34 @@ export function JobsManager() {
   }, [hasActive]);
 
   // 默认展开正在进行的任务（每个任务只自动展开一次，用户手动收起后不再强行展开）；
+  // 若当前没有进行中任务（都已完成 / 失败 / 取消），默认展开列表第一个任务；
   // 已消失的任务从展开列表移除，任务终结后清掉自动展开标记，重启后再次变成进行中时重新展开
   useEffect(() => {
-    setExpandedKeys((prev) => {
-      const alive = new Map(items.map((i) => [i.id, i]));
-      const seen = autoExpandedRef.current;
-      const next = prev.filter((id) => alive.has(id));
-      for (const id of [...seen]) {
-        const item = alive.get(id);
-        if (!item || !ACTIVE.has(item.status)) seen.delete(id);
+    const alive = new Map(items.map((i) => [i.id, i]));
+    const seen = autoExpandedRef.current;
+    for (const id of [...seen]) {
+      const item = alive.get(id);
+      if (!item || !ACTIVE.has(item.status)) seen.delete(id);
+    }
+    const autoIds: string[] = [];
+    for (const item of items) {
+      if (ACTIVE.has(item.status) && !seen.has(item.id)) {
+        seen.add(item.id);
+        autoIds.push(item.id);
       }
-      for (const item of items) {
-        if (ACTIVE.has(item.status) && !seen.has(item.id)) {
-          seen.add(item.id);
-          if (!next.includes(item.id)) next.push(item.id);
-        }
+    }
+    const anyActive = items.some((i) => ACTIVE.has(i.status));
+    if (anyActive) {
+      // 已有进行中任务时由进行中任务承担默认展开，不再额外展开第一个已完成任务
+      autoExpandedFirstRef.current = true;
+    } else if (items.length > 0 && !autoExpandedFirstRef.current) {
+      autoExpandedFirstRef.current = true;
+      autoIds.push(items[0]!.id);
+    }
+    setExpandedKeys((prev) => {
+      const next = prev.filter((id) => alive.has(id));
+      for (const id of autoIds) {
+        if (!next.includes(id)) next.push(id);
       }
       const same = next.length === prev.length && next.every((id, i) => id === prev[i]);
       return same ? prev : next;

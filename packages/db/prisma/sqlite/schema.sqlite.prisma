@@ -368,6 +368,12 @@ model TranscodeJob {
   logTail    String?   @map("log_tail")
   /// 日志版本号（每次覆盖 +1；管理端据此判断是否有更新，避免无变化时回传整段尾部）
   logSeq     Int       @default(0) @map("log_seq")
+  /// 各阶段起点（2026-12-19 任务时间线）：探测 / 拉取源片 / 转码 / 封装上传；
+  /// 末阶段终点取 finished_at（进行中取当前时间）；旧任务为 NULL，时间线按单段展示
+  probingAt     DateTime? @map("probing_at")
+  downloadingAt DateTime? @map("downloading_at")
+  encodingAt    DateTime? @map("encoding_at")
+  packagingAt   DateTime? @map("packaging_at")
   startedAt  DateTime? @map("started_at")
   finishedAt DateTime? @map("finished_at")
   createdAt  DateTime  @default(now()) @map("created_at")

@@ -59,6 +59,11 @@ type JobRow = {
   lastError: string | null;
   createdAt: Date;
   startedAt: Date | null;
+  /** 各阶段起点（2026-12-19 任务时间线；旧任务为 null） */
+  probingAt: Date | null;
+  downloadingAt: Date | null;
+  encodingAt: Date | null;
+  packagingAt: Date | null;
   finishedAt: Date | null;
 };
 
@@ -82,6 +87,10 @@ function toDto(row: JobRow, mediaTitle: string | null): z.infer<typeof Transcode
     last_error: row.lastError,
     created_at: row.createdAt.toISOString(),
     started_at: row.startedAt?.toISOString() ?? null,
+    probing_at: row.probingAt?.toISOString() ?? null,
+    downloading_at: row.downloadingAt?.toISOString() ?? null,
+    encoding_at: row.encodingAt?.toISOString() ?? null,
+    packaging_at: row.packagingAt?.toISOString() ?? null,
     finished_at: row.finishedAt?.toISOString() ?? null,
   };
 }
@@ -143,6 +152,10 @@ export async function listTranscodeJobs(limit = 200): Promise<{
       lastError: true,
       createdAt: true,
       startedAt: true,
+      probingAt: true,
+      downloadingAt: true,
+      encodingAt: true,
+      packagingAt: true,
       finishedAt: true,
     },
   });
@@ -310,6 +323,10 @@ export async function restartTranscodeJob(
       leaseUntil: null,
       cancelRequestedAt: null,
       startedAt: null,
+      probingAt: null,
+      downloadingAt: null,
+      encodingAt: null,
+      packagingAt: null,
       finishedAt: null,
     },
   });

@@ -102,6 +102,33 @@ export function clampLastError(message: string): string {
   return `${chars.slice(0, 80).join("")}…${chars.slice(chars.length - 110).join("")}`;
 }
 
+/** 状态 → 阶段起点列（2026-12-19 任务时间线；PROBING 在认领 CAS 里写，setStatus 兜底） */
+const STAGE_TIME_COLUMN: Partial<
+  Record<JobStatusName, "probingAt" | "downloadingAt" | "encodingAt" | "packagingAt">
+> = {
+  PROBING: "probingAt",
+  DOWNLOADING: "downloadingAt",
+  ENCODING: "encodingAt",
+  PACKAGING: "packagingAt",
+};
+
+/** 进入某阶段时写入的起点补丁（认领 / setStatus 共用；纯函数便于单测） */
+export function stageTimestampPatch(
+  status: JobStatusName,
+  now = new Date(),
+): Partial<Record<"probingAt" | "downloadingAt" | "encodingAt" | "packagingAt", Date>> {
+  const column = STAGE_TIME_COLUMN[status];
+  return column ? { [column]: now } : {};
+}
+
+/** 清空全部阶段起点（重新认领 / 重启时清掉上一轮时间线） */
+export const RESET_STAGE_TIMESTAMPS = {
+  probingAt: null,
+  downloadingAt: null,
+  encodingAt: null,
+  packagingAt: null,
+} as const;
+
 export function createPrismaTranscodeJobStore(): TranscodeJobStore {
   const db = getDb<any>();
 
@@ -187,6 +214,8 @@ export function createPrismaTranscodeJobStore(): TranscodeJobStore {
           startedAt: candidate.startedAt ?? now,
           lastError: null,
           progress: null,
+          ...RESET_STAGE_TIMESTAMPS,
+          ...stageTimestampPatch("PROBING", now),
         },
       });
       if (claimed.count !== 1) return { job: null, settled: settledJobs }; // 竞态：被其它实例抢走
@@ -207,6 +236,7 @@ export function createPrismaTranscodeJobStore(): TranscodeJobStore {
         where: { id, status: { not: "CANCELLED" } },
         data: {
           status,
+          ...stageTimestampPatch(status),
           ...(patch?.lastError !== undefined
             ? { lastError: patch.lastError == null ? null : clampLastError(patch.lastError) }
             : {}),

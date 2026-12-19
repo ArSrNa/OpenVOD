@@ -1,8 +1,9 @@
 "use client";
 
 import { ProCard } from "@ant-design/pro-components";
-import { Table, Typography } from "antd";
+import { Table, Tabs, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
+import { ReleaseNotes } from "./ReleaseNotes";
 
 type OssItem = {
   name: string;
@@ -75,15 +76,26 @@ const COLUMNS: ColumnsType<OssItem> = [
   { title: "用途", dataIndex: "usage" },
 ];
 
-export function AboutContent() {
+function OssList() {
   return (
     <div>
-      <h1>开源组件列表</h1>
       {GROUPS.map((group) => (
         <ProCard key={group.key} title={group.title} bordered style={{ marginBottom: 16 }}>
           <Table<OssItem> rowKey="name" columns={COLUMNS} dataSource={group.items} pagination={false} size="small" />
         </ProCard>
       ))}
     </div>
+  );
+}
+
+export function AboutContent() {
+  return (
+    <Tabs
+      defaultActiveKey="oss"
+      items={[
+        { key: "oss", label: "开源组件列表", children: <OssList /> },
+        { key: "releases", label: "更新日志", children: <ReleaseNotes /> },
+      ]}
+    />
   );
 }

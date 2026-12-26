@@ -82,15 +82,41 @@ function uptimePercent(samples: StatusProbeSample[], now: number): number | null
   return (ok / recent.length) * 100;
 }
 
-/** 每行最多 50 格（4 行 × 50 = 最近 200 次） */
+/** 每行 50 格 × 4 行覆盖最近 24 小时，每格固定对应一个时间槽 */
 const HISTORY_ROW_MAX_BLOCKS = 50;
-const HISTORY_MAX_BLOCKS = 200;
 const HISTORY_SPAN_MS = 24 * 3_600_000;
 const HISTORY_ROWS = 4;
 /** 每行覆盖 6 小时：最近 24 小时拆成 4 行 */
 const HISTORY_ROW_MS = HISTORY_SPAN_MS / HISTORY_ROWS;
+const HISTORY_SLOT_MS = HISTORY_ROW_MS / HISTORY_ROW_MAX_BLOCKS;
 const BLOCK_SIZE = 9;
 const BLOCK_GAP = 2;
+
+/** 行按时间倒序（第 1 行最近 6 小时），行内最新在前；同一时间槽多次探测取最新一条 */
+export function buildHistorySlots(
+  samples: StatusProbeSample[],
+  now: number,
+): Array<Array<StatusProbeSample | null>> {
+  const cutoff = now - HISTORY_SPAN_MS;
+  const slots: Array<Array<StatusProbeSample | null>> = Array.from(
+    { length: HISTORY_ROWS },
+    () => Array.from({ length: HISTORY_ROW_MAX_BLOCKS }, () => null),
+  );
+  const recent = samples
+    .filter((s) => s.at >= cutoff && s.at <= now + 60_000)
+    .sort((a, b) => a.at - b.at);
+  for (const sample of recent) {
+    const ago = Math.max(0, now - sample.at);
+    const row = Math.min(HISTORY_ROWS - 1, Math.floor(ago / HISTORY_ROW_MS));
+    const rowEnd = now - row * HISTORY_ROW_MS;
+    const slot = Math.min(
+      HISTORY_ROW_MAX_BLOCKS - 1,
+      Math.max(0, Math.floor((rowEnd - sample.at) / HISTORY_SLOT_MS)),
+    );
+    slots[row][slot] = sample;
+  }
+  return slots;
+}
 
 function HistoryBlocks({
   samples,
@@ -99,22 +125,8 @@ function HistoryBlocks({
   samples: StatusProbeSample[];
   now: number;
 }) {
-  const cutoff = now - HISTORY_SPAN_MS;
-  const recent = samples
-    .filter((s) => s.at >= cutoff && s.at <= now + 60_000)
-    .slice(-HISTORY_MAX_BLOCKS)
-    .sort((a, b) => a.at - b.at);
-  // 行按时间倒序：第 1 行是最近 6 小时，第 4 行是 18~24 小时前；行内最新在前，不足 50 格补灰色占位
-  const rows: StatusProbeSample[][] = Array.from({ length: HISTORY_ROWS }, () => []);
-  for (const sample of recent) {
-    const ago = Math.max(0, now - sample.at);
-    const row = Math.min(HISTORY_ROWS - 1, Math.floor(ago / HISTORY_ROW_MS));
-    rows[row].push(sample);
-  }
-  const rowSlots = rows.map((row) =>
-    [...row].reverse().slice(0, HISTORY_ROW_MAX_BLOCKS),
-  );
-  const rowAxis = rows.map((_, row) => {
+  const rowSlots = buildHistorySlots(samples, now);
+  const rowAxis = rowSlots.map((_, row) => {
     const end = now - row * HISTORY_ROW_MS;
     const start = end - HISTORY_ROW_MS;
     return {
@@ -124,13 +136,9 @@ function HistoryBlocks({
   });
   return (
     <div>
-      <div style={{ display: "grid", gridTemplateColumns: "auto max-content", rowGap: 4, columnGap: 8 }}>
-        {rowSlots.map((rowSamples, row) => {
+      <div style={{ display: "grid", gridTemplateColumns: "max-content max-content", rowGap: 4, columnGap: 8 }}>
+        {rowSlots.map((slots, row) => {
           const axis = rowAxis[row];
-          const slots: Array<StatusProbeSample | null> = Array.from(
-            { length: HISTORY_ROW_MAX_BLOCKS },
-            (_, index) => rowSamples[index] ?? null,
-          );
           return (
             <div key={row} style={{ display: "contents" }}>
               <Tooltip title={axis.tip}>
@@ -453,7 +461,7 @@ export function StatusProbePanel() {
                 {enabled && (
                   <div className="probe-service-history">
                     <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                      探测历史（仅展示最近200次数据）
+                      探测历史
                     </Typography.Text>
                     <div style={{ marginTop: 8 }}>
                       <HistoryBlocks
@@ -489,7 +497,7 @@ export function StatusProbePanel() {
                 {enabled && data.worker.supported && (
                   <div className="probe-service-history">
                     <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                      探测历史（仅展示最近200次数据）
+                      探测历史
                     </Typography.Text>
                     <div style={{ marginTop: 8 }}>
                       <HistoryBlocks

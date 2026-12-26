@@ -77,6 +77,7 @@ function liveStorage(): StorageAdapter {
     put: (key, data, contentType) => getStorage().then((s) => s.put(key, data, contentType)),
     putStream: (key, body, contentType) => getStorage().then((s) => s.putStream(key, body, contentType)),
     get: (key) => getStorage().then((s) => s.get(key)),
+    getStream: (key) => getStorage().then((s) => s.getStream(key)),
     stat: (key) => getStorage().then((s) => s.stat(key)),
     delete: (key) => getStorage().then((s) => s.delete(key)),
     list: (prefix) => getStorage().then((s) => s.list(prefix)),

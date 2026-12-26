@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { STATUS_PROBE_WORKER_OFFLINE_MS, STORAGE_KEYS } from "@openvod/shared";
+import { buildHistorySlots } from "../src/components/StatusProbePanel";
 import type { StorageAdapter } from "@openvod/storage";
 import {
   appendProbeSample,
@@ -285,5 +286,36 @@ describe("单轮探测与视图", () => {
     });
     expect(view.worker.status).toBe("down");
     expect(view.worker.error).toBe("stale");
+  });
+});
+
+describe("探测历史分槽展示", () => {
+  test("默认 300s 间隔下 24 小时样本铺满 4 行，不再出现整行未探测", () => {
+    const now = Date.UTC(2026, 11, 26, 12, 0, 0);
+    const samples: ProbeSample[] = [];
+    for (let ago = now - 24 * 3_600_000 + 300_000; ago <= now; ago += 300_000) {
+      samples.push({ at: ago, ok: true, latency_ms: 20, error: null });
+    }
+    const slots = buildHistorySlots(samples, now);
+    expect(slots).toHaveLength(4);
+    for (const row of slots) {
+      expect(row).toHaveLength(50);
+      expect(row.every((s) => s !== null)).toBe(true);
+    }
+    expect(slots[0][0]?.at).toBe(now);
+    expect(slots[3][49]?.at).toBe(now - 24 * 3_600_000 + 300_000);
+  });
+
+  test("同一时间槽多次探测取最新一条，超出 24 小时的样本忽略", () => {
+    const now = Date.UTC(2026, 11, 26, 12, 0, 0);
+    const tooOld = { at: now - 25 * 3_600_000, ok: false, latency_ms: 1, error: "http_error" };
+    const slotOld = { at: now - 700_000, ok: false, latency_ms: 10, error: "http_error" };
+    const slotNew = { at: now - 600_000, ok: true, latency_ms: 15, error: null };
+    const latest = { at: now, ok: true, latency_ms: 12, error: null };
+    const slots = buildHistorySlots([tooOld, slotOld, slotNew, latest], now);
+    expect(slots[0][0]).toEqual(latest);
+    expect(slots[0][1]).toEqual(slotNew);
+    expect(slots.flat().filter((s) => s !== null)).toHaveLength(2);
+    expect(slots[3].every((s) => s === null)).toBe(true);
   });
 });

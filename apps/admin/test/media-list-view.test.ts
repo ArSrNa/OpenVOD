@@ -22,6 +22,7 @@ function item(over: Partial<MediaListViewItem> & { id: string }): MediaListViewI
     posterKey: null,
     size: 0,
     subtitleCount: 0,
+    lyricsCount: 0,
     products: [],
     description: null,
     category: null,
@@ -173,11 +174,12 @@ describe("filterMediaItems", () => {
     ).toEqual(["00000001", "00000002"]);
   });
 
-  it("有无筛选：字幕 / 封面 / 转码产物 / 描述各三态", () => {
+  it("有无筛选：字幕 / 歌词 / 封面 / 转码产物 / 描述各三态", () => {
     const items = [
       item({
         id: "00000001",
         subtitleCount: 2,
+        lyricsCount: 1,
         posterKey: "cover/00000001/poster.jpg",
         products: [{}],
         description: "有",
@@ -189,6 +191,8 @@ describe("filterMediaItems", () => {
 
     expect(pick("subtitles", "has")).toEqual(["00000001"]);
     expect(pick("subtitles", "none")).toEqual(["00000002"]);
+    expect(pick("lyrics", "has")).toEqual(["00000001"]);
+    expect(pick("lyrics", "none")).toEqual(["00000002"]);
     expect(pick("cover", "has")).toEqual(["00000001"]);
     expect(pick("cover", "none")).toEqual(["00000002"]);
     expect(pick("products", "has")).toEqual(["00000001"]);

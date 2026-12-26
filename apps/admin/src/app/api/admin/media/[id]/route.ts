@@ -3,8 +3,9 @@
 //   PATCH  部分字段更新（contracts UpdateMediaRequest）：
 //            title                重命名（仅改展示名，绝不动 original 文件名与媒资 ID）
 //            description / tags / category_id
-//                                 自定义元数据设置 → 重算 media.custom_data 投影
-//                                 （分类 / 描述 / 标签，spec.md §8.2/§8.3），并导出 metadata/{id}/custom.json
+//                                 分类、描述与标签 → 重算 media.custom_data 投影
+//                                 （spec.md §8.2/§8.3），并导出 metadata/{id}/custom.json
+//            custom_metadata      独立自定义元数据（key → value；整体替换，null = 清空）
 //            uploaded_at          自定义上传时间（null = 恢复默认；spec.md §3.1：仅管理端展示 +
 //                                 分发端列表排序回退，不进入元数据投影 / 下发）
 //   DELETE 删除：存储四分区该 id 全部对象 + DB 行 + 该媒资密钥行（范围注记见 spec.md §2）
@@ -60,6 +61,7 @@ export async function PATCH(req: NextRequest, ctx: Ctx): Promise<NextResponse> {
     if (input.description !== undefined) changes.push("description");
     if (input.tags !== undefined) changes.push("tags");
     if (input.category_id !== undefined) changes.push("category_id");
+    if (input.custom_metadata !== undefined) changes.push("custom_metadata");
 
     const result: Record<string, unknown> = { id };
     if (input.title !== undefined) {
@@ -77,24 +79,28 @@ export async function PATCH(req: NextRequest, ctx: Ctx): Promise<NextResponse> {
       result.uploadedAt = row.uploadedAt;
     }
 
-    // 自定义元数据三项任一命中即重算投影（spec.md §8.2）
+    // 分类 / 描述 / 标签 / 独立自定义元数据任一命中即重算投影（spec.md §8.2）
     if (
       input.description !== undefined ||
       input.tags !== undefined ||
-      input.category_id !== undefined
+      input.category_id !== undefined ||
+      input.custom_metadata !== undefined
     ) {
       const updated = await updateMediaMetadata(id, {
         description: input.description,
         tags: input.tags,
         categoryId: input.category_id,
+        customMetadata: input.custom_metadata,
       });
       await auditAction(req, session, "media.metadata_update", id, {
         category_id: updated.custom.category?.id ?? null,
         tags: updated.custom.tags,
         has_description: Boolean(updated.custom.description),
+        custom_metadata_keys: Object.keys(updated.customMetadata),
         custom_object_written: updated.customObjectWritten,
       });
       result.custom = updated.custom;
+      result.customMetadata = updated.customMetadata;
       result.customData = updated.customData;
       result.customDataKey = updated.customObjectKey;
       result.customDataWritten = updated.customObjectWritten;

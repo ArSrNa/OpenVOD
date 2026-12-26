@@ -154,6 +154,17 @@ mkdir -p prisma/migrations/20260918000000_init
 > 上述命令需先加载 `.env`：`set -a; . ./.env; set +a`。
 > 之后改模型：本地 `prisma migrate dev`（有影子库权限时）生成迁移文件并入库，CI/生产只跑 `migrate deploy`。
 
+### 4.4 存量媒资内容哈希回填（ADR-0032）
+
+上线内容哈希查重后，已有媒资需要补齐 `media.content_hash`（数据库结构同步完成后执行）：
+
+```bash
+bun apps/admin/scripts/backfill-media-hash.ts          # 只补未写哈希的媒资（根命令 media:hash）
+bun apps/admin/scripts/backfill-media-hash.ts --force  # 全部重新计算
+```
+
+脚本流式读取每个 `original/` 对象，写回哈希并在控制台报告内容相同的媒资组；不会自动删除已有重复媒资。
+
 ## 5. 启动
 
 > **容器形态（预构建镜像，常驻）**：`scripts/compose.sh up` 以 docker compose 常驻运行 admin + worker + player

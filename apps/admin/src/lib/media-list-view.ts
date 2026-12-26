@@ -5,7 +5,7 @@
 export type MediaSortKey = "title" | "size" | "uploadedAt";
 export type MediaSortOrder = "asc" | "desc";
 export type PresenceFilter = "any" | "has" | "none";
-export type PresenceKey = "subtitles" | "cover" | "products" | "description";
+export type PresenceKey = "subtitles" | "lyrics" | "cover" | "products" | "description";
 
 export interface MediaSort {
   /** null = 不排序（保持服务端顺序：媒资 ID 降序，新媒资在前） */
@@ -46,6 +46,7 @@ export const PRESENCE_OPTIONS: ReadonlyArray<{ value: PresenceFilter; label: str
 /** 「有无」筛选项的展示顺序 */
 export const PRESENCE_FIELDS: ReadonlyArray<{ key: PresenceKey; label: string }> = [
   { key: "subtitles", label: "字幕" },
+  { key: "lyrics", label: "歌词" },
   { key: "cover", label: "封面" },
   { key: "products", label: "转码产物" },
   { key: "description", label: "描述" },
@@ -54,7 +55,7 @@ export const PRESENCE_FIELDS: ReadonlyArray<{ key: PresenceKey; label: string }>
 export const DEFAULT_MEDIA_FILTERS: MediaListFilters = {
   statuses: [],
   categoryIds: [],
-  presence: { subtitles: "any", cover: "any", products: "any", description: "any" },
+  presence: { subtitles: "any", lyrics: "any", cover: "any", products: "any", description: "any" },
 };
 
 /** 排序 / 筛选只用到这些字段，组件传整条列表项即可 */
@@ -69,6 +70,7 @@ export interface MediaListViewItem {
   /** 原视频对象大小（列表「大小」列同一值） */
   size: number;
   subtitleCount: number;
+  lyricsCount?: number;
   products: readonly unknown[];
   description: string | null;
   /** 归属分类（未设置时服务端已回退默认分类「其他」） */
@@ -78,6 +80,7 @@ export interface MediaListViewItem {
 /** 有无判定（列表列展示同一口径，spec.md §3.1） */
 export const PRESENCE_TESTERS: Record<PresenceKey, (i: MediaListViewItem) => boolean> = {
   subtitles: (i) => i.subtitleCount > 0,
+  lyrics: (i) => (i.lyricsCount ?? 0) > 0,
   cover: (i) => Boolean(i.posterKey),
   products: (i) => i.products.length > 0,
   description: (i) => Boolean(i.description?.trim()),

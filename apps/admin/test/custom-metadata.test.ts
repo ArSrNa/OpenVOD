@@ -1,7 +1,16 @@
 // 自定义元数据投影纯函数单测（spec.md §8.3 / ADR-0016）
 // 覆盖：标签解析容错、稀疏投影（空项删除）、白名单外扩展键保留、描述 / 标签归一化。
 import { describe, expect, it } from "bun:test";
-import { mergeCustomData, parseMediaTags, serializeCustomData } from "../src/lib/custom-metadata";
+import { MediaCustomMetadataMap } from "@openvod/contracts";
+import {
+  CustomMetadataError,
+  mergeCustomData,
+  normalizeMediaCustomMetadata,
+  parseMediaCustomMetadata,
+  parseMediaTags,
+  serializeCustomData,
+  withMediaCustomMetadata,
+} from "../src/lib/custom-metadata";
 
 describe("parseMediaTags", () => {
   it("非数组 / 非法元素 → 空数组或仅保留合法项", () => {
@@ -57,5 +66,60 @@ describe("mergeCustomData", () => {
 describe("serializeCustomData", () => {
   it("导出 2 空格缩进 JSON（metadata/{id}/custom.json 内容）", () => {
     expect(serializeCustomData({ tags: ["4K"] })).toBe('{\n  "tags": [\n    "4K"\n  ]\n}');
+  });
+});
+
+describe("独立自定义元数据（key-value）", () => {
+  it("与分类 / 描述 / 标签独立读写：写 key-value 不动三项，重算三项保留 key-value", () => {
+    const base = { category: { id: "cabc123", name: "科幻", path: "电影 / 科幻" }, tags: ["4K"] };
+    const withMeta = withMediaCustomMetadata(base, { director: "张三", year: "2026" });
+    expect(withMeta).toEqual({
+      category: { id: "cabc123", name: "科幻", path: "电影 / 科幻" },
+      tags: ["4K"],
+      custom_metadata: { director: "张三", year: "2026" },
+    });
+    expect(parseMediaCustomMetadata(withMeta)).toEqual({ director: "张三", year: "2026" });
+
+    // 重算分类 / 描述 / 标签时保留独立自定义元数据
+    const recomputed = mergeCustomData(withMeta, { category: null, description: "新描述", tags: [] });
+    expect(recomputed).toEqual({
+      custom_metadata: { director: "张三", year: "2026" },
+      description: "新描述",
+    });
+  });
+
+  it("空对象删除键（稀疏），脏数据读取为 {}", () => {
+    expect(withMediaCustomMetadata({ description: "保留", custom_metadata: { a: "1" } }, {})).toEqual({
+      description: "保留",
+    });
+    expect(parseMediaCustomMetadata(null)).toEqual({});
+    expect(parseMediaCustomMetadata("oops")).toEqual({});
+    expect(parseMediaCustomMetadata({ custom_metadata: ["a"] })).toEqual({});
+    expect(parseMediaCustomMetadata({ custom_metadata: { a: 1, b: "ok", " c ": "v" } })).toEqual({
+      b: "ok",
+      c: "v",
+    });
+  });
+
+  it("归一化校验：键去空白、空键 / 重复键 / 超长报错", () => {
+    expect(normalizeMediaCustomMetadata({ " 作者 ": "张三", 版本: "v1" })).toEqual({
+      作者: "张三",
+      版本: "v1",
+    });
+    expect(() => normalizeMediaCustomMetadata({ "   ": "x" })).toThrow(CustomMetadataError);
+    expect(() => normalizeMediaCustomMetadata({ " a ": "x", a: "y" })).toThrow(CustomMetadataError);
+    expect(() => normalizeMediaCustomMetadata({ ["k".repeat(65)]: "x" })).toThrow(CustomMetadataError);
+    expect(() => normalizeMediaCustomMetadata({ k: "x".repeat(513) })).toThrow(CustomMetadataError);
+  });
+
+  it("PATCH 契约校验：key 不能为空 / 重复 / 超限，value 必须字符串且 ≤512", () => {
+    expect(MediaCustomMetadataMap.safeParse({ 作者: "张三" }).success).toBe(true);
+    expect(MediaCustomMetadataMap.safeParse({ " ": "x" }).success).toBe(false);
+    expect(MediaCustomMetadataMap.safeParse({ " a": "x", a: "y" }).success).toBe(false);
+    expect(MediaCustomMetadataMap.safeParse({ k: "x".repeat(513) }).success).toBe(false);
+    expect(MediaCustomMetadataMap.safeParse({ ["k".repeat(65)]: "x" }).success).toBe(false);
+    const many: Record<string, string> = {};
+    for (let i = 0; i < 51; i++) many[`k${i}`] = "v";
+    expect(MediaCustomMetadataMap.safeParse(many).success).toBe(false);
   });
 });

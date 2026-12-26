@@ -88,17 +88,22 @@ export function LyricsManager({ mediaId, mediaTitle, onClose }: { mediaId: strin
 
   const upload = (file: File) => {
     if (!mediaId) return false;
+    if (!file.name.toLowerCase().endsWith(".ttml")) {
+      message.error("仅接受 .ttml 格式的歌词文件");
+      return false;
+    }
     if (file.size > LYRICS_MAX_BYTES) {
       message.error(`歌词文件超过 ${formatSize(LYRICS_MAX_BYTES)} 上限（当前 ${formatSize(file.size)}）`);
       return false;
     }
     setUploading({ name: file.name, size: file.size, percent: 0, finalizing: false });
+    const defaultLabel = file.name.replace(/\.[^.]+$/, "").slice(0, 64) || file.name.slice(0, 64);
 
     // 字节发送进度只有 XHR 能拿到；fetch 只在响应到达时回调一次
     const xhr = new XMLHttpRequest();
     xhr.open(
       "POST",
-      `/api/admin/media/${mediaId}/lyrics?label=${encodeURIComponent(label || file.name)}&is_default=${isDefault}`,
+      `/api/admin/media/${mediaId}/lyrics?label=${encodeURIComponent(label || defaultLabel)}&is_default=${isDefault}&filename=${encodeURIComponent(file.name)}`,
     );
     xhr.setRequestHeader("Content-Type", "application/octet-stream");
     xhr.upload.onprogress = (event) => {
@@ -280,7 +285,7 @@ export function LyricsManager({ mediaId, mediaTitle, onClose }: { mediaId: strin
         destroyOnHidden
       >
         <Upload.Dragger
-          accept=".ttml,application/ttml+xml,application/xml,text/xml"
+          accept=".ttml,application/ttml+xml"
           multiple={false}
           showUploadList={false}
           disabled={!!uploading}
@@ -290,8 +295,8 @@ export function LyricsManager({ mediaId, mediaTitle, onClose }: { mediaId: strin
           }}
         >
           <p className="ant-upload-drag-icon"><UploadOutlined /></p>
-          <p className="ant-upload-text">点击或拖拽 TTML 文件到此区域上传</p>
-          <p className="ant-upload-hint">单文件，最大 {formatSize(LYRICS_MAX_BYTES)}</p>
+          <p className="ant-upload-text">点击或拖拽 .ttml 文件到此区域上传</p>
+          <p className="ant-upload-hint">仅接受 TTML 格式，单文件最大 {formatSize(LYRICS_MAX_BYTES)}</p>
         </Upload.Dragger>
 
         {uploading ? (

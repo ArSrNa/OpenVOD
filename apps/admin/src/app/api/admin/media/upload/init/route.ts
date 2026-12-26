@@ -20,7 +20,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     const result = await beginUpload({
       filename,
       title: req.nextUrl.searchParams.get("title"),
+      hash: req.nextUrl.searchParams.get("hash"),
     });
+    if (result.duplicate) return apiJson(result, 200);
     // ADR-0027：上传开始事件在响应发出后执行，不阻塞上传
     after(() =>
       dispatchHookEvent(

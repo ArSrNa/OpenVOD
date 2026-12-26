@@ -68,6 +68,25 @@ describe("T15 parseCustomMetadata：脏数据容错", () => {
 
     // 扩展键（白名单外）不下发
     expect(parseCustomMetadata({ internal_field: "x" })).toEqual({});
+
+    // custom_metadata：键 trim、空键 / 非字符串值 / 超长项丢弃，首现去重
+    expect(
+      parseCustomMetadata({
+        custom_metadata: { " 作者 ": "张三", 年份: "2026", 空: "", 坏: 42, " ": "x" },
+      }),
+    ).toEqual({ custom_metadata: { 作者: "张三", 年份: "2026", 空: "" } });
+    expect(parseCustomMetadata({ custom_metadata: ["a"] })).toEqual({});
+    expect(parseCustomMetadata({ custom_metadata: {} })).toEqual({});
+    expect(
+      parseCustomMetadata({
+        custom_metadata: { ["k".repeat(65)]: "x", ok: "y".repeat(513), keep: "1" },
+      }),
+    ).toEqual({ custom_metadata: { keep: "1" } });
+
+    const many: Record<string, string> = {};
+    for (let i = 0; i < 55; i++) many[`k${String(i).padStart(2, "0")}`] = "v";
+    const parsedMany = parseCustomMetadata({ custom_metadata: many });
+    expect(Object.keys(parsedMany.custom_metadata ?? {})).toHaveLength(50);
   });
 
   it("templateLabel：name 为 null 时回落 id 前 8 位", () => {

@@ -255,6 +255,10 @@ export function ConsoleShell({
         message.success(`媒资「${task.filename}」上传成功（ID ${task.mediaId}）`);
         return;
       }
+      if (kind === "skipped") {
+        message.info(`媒资「${task.filename}」已存在（ID ${task.mediaId}），已跳过上传`);
+        return;
+      }
       if (kind === "timeout") {
         message.warning(
           `媒资「${task.filename}」元数据仍在生成或已失败（ID ${task.mediaId}）：可在媒资页「更多 → 生成元数据」手动重跑`,

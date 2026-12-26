@@ -1,6 +1,6 @@
 {
   "name": "openvod",
-  "version": "1.4.6",
+  "version": "1.4.8",
   "devDependencies": {
     "@clack/prompts": "^1.8.1",
     "@types/bun": "^1.2.0",
@@ -21,6 +21,7 @@
     "dev:worker": "bun run --cwd apps/worker dev",
     "dev:delivery": "go -C apps/delivery run .",
     "dev:player": "bun run --cwd apps/player dev",
+    "media:hash": "bun apps/admin/scripts/backfill-media-hash.ts",
     "test": "bun test && go -C apps/delivery test ./..."
   },
   "workspaces": [

@@ -63,7 +63,7 @@ intent 新增需求（2026-09-24 用户定）：
 ### 4. 分发端：公开白名单（ADR-0004 遗留项收口）
 
 - 分发端**不查分类表**（受限账号无该表授权），只读 `media.custom_data` 并按**公开白名单**输出
-  `custom` 对象：`category` / `description` / `tags` 三个键，其余键一律丢弃；
+  `custom` 对象：`category` / `description` / `tags` / `custom_metadata` 四个键，其余键一律丢弃；
 - 白名单解析在 Go 侧 `internal/server/custom.go`（键名与 `@openvod/shared MEDIA_CUSTOM_KEYS` 手工对齐，
   同 token 类型 / 设置的机制）；类型不符 / 脏 JSON → 空对象（播放链路不因元数据中断）；
 - 同一份白名单同时作用于 `GET /v1/media` 列表项与 `GET /v1/media/{id}` 详情；
@@ -136,3 +136,7 @@ intent 新增需求（2026-09-24 用户定）：
 - **深树 UI 成本**：树表 / TreeSelect 一次渲染全部分类，数千节点时需要懒加载 —— 演进项；
 - **默认分类是「数据」而非常量**：它可被改名 / 移动 / 排序，因此消费方**不得**按名字或 id 做业务判断
   （唯一用途是「未设置时的归属」与「删除保护」）；判重靠同级唯一约束，删除保护靠 `is_system`。
+
+## 修订记录
+
+- **2026-12-26（自定义元数据独立为 key-value，并加入公开白名单下发）**：「自定义元数据」不再指分类 / 描述 / 标签，而是独立的任意 key-value（音视频通用）；三项在管理端明确称为「分类、描述与标签」。独立自定义元数据存于 `media.custom_data.custom_metadata`（最多 50 项，键 ≤64 且不重复，值 ≤512），管理端详情独立展示、单条编辑与批量编辑（批量默认合并写入，可覆盖）。分发端白名单新增第四键 `custom_metadata`，SDK `parseCustomMetadata` 解析为 `custom_metadata?: Record<string,string>`；重算三项投影时原样保留 `custom_metadata`，反之亦然。

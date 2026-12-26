@@ -7,7 +7,8 @@
 // 转码产物：按模板的产物列表（抽屉）→ **解密播放**（走分发端签名链路，管理端不出密钥，spec.md §6）、
 // **按模板删除**（只删该模板子树，spec.md §5.5）与**播放端展示 / 默认产物**设置（spec.md §6.3/§11.1）；
 // 「更多 → 字幕管理」打开字幕管理抽屉（M4，spec.md §7 / SubtitleManager）；
-// 「更多 → 分类、描述与标签」/ 详情弹窗 → 自定义元数据编辑（分类 / **视频描述** / 标签，spec.md §8；分类树在 /categories 维护）。
+// 「更多 → 分类、描述与标签」（分类 / 描述 / 标签，spec.md §8；分类树在 /categories 维护）与
+// 「更多 → 自定义元数据」（独立 key-value，音视频通用）分别独立编辑；批量操作在顶栏 dropdown 中。
 // 「更多 → 修改上传时间」/ 详情弹窗 → 自定义上传时间（spec.md §3.1：管理端展示 + 分发端列表排序第二级回退，可恢复默认）。
 // 列表排序与筛选（spec.md §3.1）：入口在表头——展示名 / 大小 / 上传时间列头排序，
 // 状态 / 分类 / 字幕·封面·转码产物·描述列头筛选；全在浏览器侧对全量列举结果计算（lib/media-list-view.ts）。
@@ -17,6 +18,7 @@ import {
   CloudUploadOutlined,
   CopyOutlined,
   DeleteOutlined,
+  DownOutlined,
   EditOutlined,
   FontSizeOutlined,
   FileTextOutlined,
@@ -66,6 +68,12 @@ import {
 } from "@/lib/category-tree";
 import { formatSize } from "@/lib/format";
 import {
+  emptyCustomMetadataRow,
+  rowsFromCustomMetadata,
+  rowsToCustomMetadata,
+  type CustomMetadataFieldRow,
+} from "@/lib/custom-metadata-fields";
+import {
   DEFAULT_MEDIA_FILTERS,
   DEFAULT_MEDIA_SORT,
   MEDIA_STATUS_OPTIONS,
@@ -88,7 +96,9 @@ import {
 import { PRODUCT_LEGACY_ID } from "@/lib/media-products";
 import { uploadViaXhr, UploadUnauthorizedError } from "@/lib/xhr-upload";
 import { AudioLyricsPanel } from "./AudioLyricsPanel";
+import { BatchUploadModal } from "./BatchUploadModal";
 import { CoverFrameCapture } from "./CoverFrameCapture";
+import { CustomMetadataFieldsEditor } from "./CustomMetadataFieldsEditor";
 import { HlsPreviewPlayer } from "./HlsPreviewPlayer";
 import { SubtitleManager } from "./SubtitleManager";
 import { LyricsManager } from "./LyricsManager";
@@ -162,6 +172,8 @@ interface MediaListItem {
   category: MediaCustomCategory | null;
   description: string | null;
   tags: string[];
+  /** 独立自定义元数据（key → value；音视频通用） */
+  customMetadata?: Record<string, string>;
 }
 
 interface MediaDetail {
@@ -178,9 +190,11 @@ interface MediaDetail {
   createdAt: string | null;
   updatedAt: string | null;
   probe: ProbeSummary | null;
-  /** 自定义元数据（分类 / 描述 / 标签，spec.md §8.3） */
+  /** 分类 / 描述 / 标签（spec.md §8.3） */
   custom: MediaCustomMetadata;
-  /** 自定义元数据投影原文（稀疏 JSON，= metadata/{id}/custom.json） */
+  /** 独立自定义元数据（key → value；音视频通用） */
+  customMetadata: Record<string, string>;
+  /** custom_data 投影原文（稀疏 JSON，= metadata/{id}/custom.json） */
   customData: unknown;
   durationMs: number | null;
   posterKey: string | null;
@@ -202,6 +216,7 @@ interface CategoryOptionNode {
 interface CategoryListItem {
   id: string;
   name: string;
+  kind?: "VIDEO" | "AUDIO";
   parent_id: string | null;
   sort_order: number;
 }
@@ -223,6 +238,37 @@ interface MetadataFormValues {
   category_id?: string;
   description?: string;
   tags?: string[];
+}
+
+/** 批量编辑模式：修改全部（统一值） / 单独修改（逐条设置） */
+type BatchEditMode = "all" | "individual";
+
+interface BatchCategoryItem {
+  id: string;
+  title: string | null;
+  categoryId: string;
+}
+
+interface BatchCustomItem {
+  id: string;
+  title: string | null;
+  rows: CustomMetadataFieldRow[];
+}
+
+/** 逐条保存时的并发上限（避免选中很多媒资时同时打满请求） */
+async function runBatchLimited<T>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T) => Promise<void>,
+): Promise<void> {
+  let cursor = 0;
+  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (cursor < items.length) {
+      const item = items[cursor++];
+      await worker(item);
+    }
+  });
+  await Promise.all(runners);
 }
 
 // ffprobe 归一化摘要（服务端 @openvod/transcode summarizeProbe 落库 media.probe 的形状）
@@ -446,11 +492,20 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
 
   const [metadataBusyId, setMetadataBusyId] = useState<string | null>(null);
 
-  // 自定义元数据（分类 / 描述 / 标签，spec.md §8）：编辑弹窗 + 分类树选项（/categories 维护）
+  // 分类 / 描述 / 标签（spec.md §8）：编辑弹窗 + 分类树选项（/categories 维护）
   const [customTarget, setCustomTarget] = useState<{ id: string; title: string | null } | null>(null);
   const [customForm] = Form.useForm<MetadataFormValues>();
   const [customSaving, setCustomSaving] = useState(false);
   const [customLoading, setCustomLoading] = useState(false);
+
+  // 独立自定义元数据（key → value；音视频通用，与分类 / 描述 / 标签分开）
+  const [customFieldsTarget, setCustomFieldsTarget] = useState<{
+    id: string;
+    title: string | null;
+  } | null>(null);
+  const [customFieldsRows, setCustomFieldsRows] = useState<CustomMetadataFieldRow[]>([]);
+  const [customFieldsLoading, setCustomFieldsLoading] = useState(false);
+  const [customFieldsSaving, setCustomFieldsSaving] = useState(false);
   // 扁平分类列表（分类筛选要按子树匹配，弹窗与筛选共用同一份）
   const [categoryNodes, setCategoryNodes] = useState<CategoryListItem[]>([]);
   const [categoriesLoading, setCategoriesLoading] = useState(false);
@@ -462,9 +517,26 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
   const [filters, setFilters] = useState<MediaListFilters>(DEFAULT_MEDIA_FILTERS);
   const [page, setPage] = useState(1);
 
-  // 字幕管理（M4，spec.md §7）：多轨 VTT 的增删改查（抽屉）
+  // 字幕管理（M4，spec.md §7）：多轨 VTT 的增删改查（抽屉）；音频媒资只管理 TTML 歌词
   const [subtitleTarget, setSubtitleTarget] = useState<MediaListItem | null>(null);
   const [lyricsTarget, setLyricsTarget] = useState<MediaListItem | null>(null);
+
+  // 批量操作：勾选 + 删除 / 修改分类 / 修改自定义元数据 / 上传（封面、字幕或歌词）
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [batchCategoryOpen, setBatchCategoryOpen] = useState(false);
+  const [batchCategoryId, setBatchCategoryId] = useState<string | undefined>(undefined);
+  const [batchCategoryMode, setBatchCategoryMode] = useState<BatchEditMode>("all");
+  const [batchCategoryItems, setBatchCategoryItems] = useState<BatchCategoryItem[]>([]);
+  const [batchSaving, setBatchSaving] = useState(false);
+  const [batchUploadOpen, setBatchUploadOpen] = useState(false);
+  const [batchCustomOpen, setBatchCustomOpen] = useState(false);
+  const [batchCustomMode, setBatchCustomMode] = useState<BatchEditMode>("all");
+  const [batchCustomRows, setBatchCustomRows] = useState<CustomMetadataFieldRow[]>([
+    emptyCustomMetadataRow(),
+  ]);
+  const [batchCustomItems, setBatchCustomItems] = useState<BatchCustomItem[]>([]);
+  const [batchCustomOverwrite, setBatchCustomOverwrite] = useState(false);
+  const [batchCustomSaving, setBatchCustomSaving] = useState(false);
 
   // 转码（M2）：**多选**模板发起 → 每个模板各入队一条 transcode_jobs，Worker 认领执行
   const [transcodeTarget, setTranscodeTarget] = useState<MediaListItem | null>(null);
@@ -506,17 +578,19 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
     void load();
   }, [load]);
 
-  // 分类筛选下拉的数据源：页面打开即加载（弹窗打开时会再拉一次刷新）
+  // 分类筛选下拉的数据源：页面打开即加载（弹窗打开时会再拉一次刷新），按当前媒资类型区分树
   useEffect(() => {
     void (async () => {
       try {
-        const data = (await fetchJson("/api/admin/categories")) as { items: CategoryListItem[] };
+        const data = (await fetchJson(`/api/admin/categories?kind=${mediaType}`)) as {
+          items: CategoryListItem[];
+        };
         setCategoryNodes(data.items ?? []);
       } catch {
         // 分类读不到只影响筛选项，不阻断列表
       }
     })();
-  }, [fetchJson]);
+  }, [fetchJson, mediaType]);
 
   const filtersActive = isMediaFilterActive(filters);
 
@@ -542,18 +616,29 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
     return scope;
   }, [filters.categoryIds, categoryNodeList]);
 
-  const visibleItems = useMemo(
-    () =>
-      sortMediaItems(
-        filterMediaItems(
-          items.filter((item) => (item.mediaType ?? "VIDEO") === mediaType),
-          filters,
-          categoryScope,
-        ),
-        sort,
-      ),
-    [items, filters, categoryScope, sort, mediaType],
+  const typedItems = useMemo(
+    () => items.filter((item) => (item.mediaType ?? "VIDEO") === mediaType),
+    [items, mediaType],
   );
+
+  const visibleItems = useMemo(
+    () => sortMediaItems(filterMediaItems(typedItems, filters, categoryScope), sort),
+    [typedItems, filters, categoryScope, sort],
+  );
+
+  // 列表刷新或切换页面后剔除已不存在的选择
+  useEffect(() => {
+    const valid = new Set(typedItems.map((item) => item.id));
+    setSelectedIds((prev) => {
+      const next = prev.filter((id) => valid.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [typedItems]);
+
+  const selectedMediaItems = useMemo(() => {
+    const chosen = new Set(selectedIds);
+    return typedItems.filter((item) => chosen.has(item.id));
+  }, [typedItems, selectedIds]);
 
   // 筛选 / 排序变化回到第一页，避免停在一个已被筛掉的页码上
   useEffect(() => {
@@ -621,6 +706,258 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
       }
     } finally {
       setUploadedAtSaving(false);
+    }
+  };
+
+  // ---- 批量操作：删除 / 修改分类 / 修改自定义元数据 / 上传 ----
+  const handleBatchDelete = () => {
+    if (!selectedIds.length) return;
+    const count = selectedIds.length;
+    modal.confirm({
+      title: `确认删除选中的 ${count} 个媒资？`,
+      content: (
+        <Typography.Text type="danger">
+          将删除存储中的原文件与全部关联资产（转码产物 / 封面 / 元数据 / 密钥）及数据库记录，不可恢复。
+        </Typography.Text>
+      ),
+      okText: "删除",
+      okButtonProps: { danger: true },
+      cancelText: "取消",
+      onOk: async () => {
+        try {
+          const res = (await fetchJson("/api/admin/media/batch", {
+            method: "DELETE",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ids: selectedIds }),
+          })) as {
+            deleted: string[];
+            failed: Array<{ id: string; message: string }>;
+          };
+          const deleted = res.deleted ?? [];
+          const failed = res.failed ?? [];
+          if (deleted.length) message.success(`已删除 ${deleted.length} 个媒资`);
+          if (failed.length) {
+            message.warning(
+              `${failed.length} 个媒资删除失败：${failed
+                .slice(0, 3)
+                .map((f) => `${f.id}（${f.message}）`)
+                .join("；")}${failed.length > 3 ? "…" : ""}`,
+            );
+          }
+          const deletedSet = new Set(deleted);
+          setSelectedIds((prev) => prev.filter((id) => !deletedSet.has(id)));
+          void load();
+        } catch (e) {
+          if ((e as Error).message !== "未登录") {
+            message.error(e instanceof Error ? e.message : "批量删除失败");
+          }
+        }
+      },
+    });
+  };
+
+  const openBatchCategory = async () => {
+    setBatchCategoryId(undefined);
+    setBatchCategoryMode("all");
+    setBatchCategoryItems(
+      selectedMediaItems.map((m) => ({
+        id: m.id,
+        title: m.title,
+        categoryId: m.category?.id ?? "",
+      })),
+    );
+    setCategoriesLoading(true);
+    try {
+      const data = (await fetchJson(`/api/admin/categories?kind=${mediaType}`)) as {
+        items: CategoryListItem[];
+      };
+      setCategoryNodes(data.items ?? []);
+    } catch {
+      // 分类读不到时弹窗内仍可依赖已有选项，不阻断打开
+    } finally {
+      setCategoriesLoading(false);
+    }
+    setBatchCategoryOpen(true);
+  };
+
+  const handleBatchCategorySave = async () => {
+    if (!selectedIds.length) return;
+    setBatchSaving(true);
+    try {
+      let updated = 0;
+      const failed: Array<{ id: string; message: string }> = [];
+      if (batchCategoryMode === "all") {
+        const res = (await fetchJson("/api/admin/media/batch", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            field: "category",
+            ids: selectedIds,
+            category_id: batchCategoryId || null,
+          }),
+        })) as {
+          updated: string[];
+          failed: Array<{ id: string; message: string }>;
+        };
+        updated = res.updated?.length ?? 0;
+        failed.push(...(res.failed ?? []));
+      } else {
+        const items = batchCategoryItems;
+        await runBatchLimited(items, 4, async (item) => {
+          try {
+            await fetchJson(`/api/admin/media/${item.id}`, {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ category_id: item.categoryId || null }),
+            });
+            updated += 1;
+          } catch (e) {
+            if ((e as Error).message === "未登录") throw e;
+            failed.push({
+              id: item.id,
+              message: e instanceof Error ? e.message : "分类修改失败",
+            });
+          }
+        });
+      }
+      if (updated) message.success(`已修改 ${updated} 个媒资的分类`);
+      if (failed.length) {
+        message.warning(
+          `${failed.length} 个媒资修改失败：${failed
+            .slice(0, 3)
+            .map((f) => `${f.id}（${f.message}）`)
+            .join("；")}${failed.length > 3 ? "…" : ""}`,
+        );
+      }
+      setBatchCategoryOpen(false);
+      void load();
+    } catch (e) {
+      if ((e as Error).message !== "未登录") {
+        message.error(e instanceof Error ? e.message : "批量修改分类失败");
+      }
+    } finally {
+      setBatchSaving(false);
+    }
+  };
+
+  const openBatchCustomMetadata = () => {
+    setBatchCustomMode("all");
+    setBatchCustomRows([emptyCustomMetadataRow()]);
+    setBatchCustomOverwrite(false);
+    setBatchCustomItems(
+      selectedMediaItems.map((m) => ({
+        id: m.id,
+        title: m.title,
+        rows: rowsFromCustomMetadata(m.customMetadata),
+      })),
+    );
+    setBatchCustomOpen(true);
+  };
+
+  const handleBatchCustomMetadataSave = async () => {
+    if (!selectedIds.length) return;
+    if (batchCustomMode === "individual") {
+      const payloads: Array<{ id: string; title: string | null; data: Record<string, string> }> =
+        [];
+      for (const item of batchCustomItems) {
+        const parsed = rowsToCustomMetadata(item.rows);
+        if (!parsed.ok) {
+          message.error(`${item.title ?? item.id}：${parsed.message}`);
+          return;
+        }
+        payloads.push({ id: item.id, title: item.title, data: parsed.data });
+      }
+      setBatchCustomSaving(true);
+      try {
+        let updated = 0;
+        const failed: Array<{ id: string; message: string }> = [];
+        await runBatchLimited(payloads, 4, async (item) => {
+          try {
+            await fetchJson(`/api/admin/media/${item.id}`, {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ custom_metadata: item.data }),
+            });
+            updated += 1;
+          } catch (e) {
+            if ((e as Error).message === "未登录") throw e;
+            failed.push({
+              id: item.id,
+              message: e instanceof Error ? e.message : "自定义元数据修改失败",
+            });
+          }
+        });
+        if (updated) message.success(`已修改 ${updated} 个媒资的自定义元数据`);
+        if (failed.length) {
+          message.warning(
+            `${failed.length} 个媒资修改失败：${failed
+              .slice(0, 3)
+              .map((f) => `${f.id}（${f.message}）`)
+              .join("；")}${failed.length > 3 ? "…" : ""}`,
+          );
+        }
+        setBatchCustomOpen(false);
+        void load();
+      } catch (e) {
+        if ((e as Error).message !== "未登录") {
+          message.error(e instanceof Error ? e.message : "批量修改自定义元数据失败");
+        }
+      } finally {
+        setBatchCustomSaving(false);
+      }
+      return;
+    }
+
+    const parsed = rowsToCustomMetadata(batchCustomRows);
+    if (!parsed.ok) {
+      message.error(parsed.message);
+      return;
+    }
+    const hasEntries = Object.keys(parsed.data).length > 0;
+    if (!hasEntries && !batchCustomOverwrite) {
+      message.error("请至少填写一组键值");
+      return;
+    }
+    setBatchCustomSaving(true);
+    try {
+      const res = (await fetchJson("/api/admin/media/batch", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          field: "custom_metadata",
+          ids: selectedIds,
+          custom_metadata: parsed.data,
+          overwrite: batchCustomOverwrite,
+        }),
+      })) as {
+        updated: string[];
+        failed: Array<{ id: string; message: string }>;
+      };
+      const updated = res.updated?.length ?? 0;
+      const failed = res.failed ?? [];
+      if (updated) {
+        message.success(
+          hasEntries
+            ? `已修改 ${updated} 个媒资的自定义元数据`
+            : `已清空 ${updated} 个媒资的自定义元数据`,
+        );
+      }
+      if (failed.length) {
+        message.warning(
+          `${failed.length} 个媒资修改失败：${failed
+            .slice(0, 3)
+            .map((f) => `${f.id}（${f.message}）`)
+            .join("；")}${failed.length > 3 ? "…" : ""}`,
+        );
+      }
+      setBatchCustomOpen(false);
+      void load();
+    } catch (e) {
+      if ((e as Error).message !== "未登录") {
+        message.error(e instanceof Error ? e.message : "批量修改自定义元数据失败");
+      }
+    } finally {
+      setBatchCustomSaving(false);
     }
   };
 
@@ -698,17 +1035,22 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
     }
   };
 
-  // ---- 自定义元数据（分类 / 描述 / 标签；spec.md §8）----
+  // ---- 分类、描述与标签（spec.md §8）----
 
   /** 打开编辑器：读详情（当前值）+ 分类树 → 回填表单 → 数据就绪后再打开弹窗（避免空表单闪一下） */
-  const openCustomMetadata = async (target: { id: string; title: string | null }) => {
+  const openCustomMetadata = async (target: {
+    id: string;
+    title: string | null;
+    mediaType?: "VIDEO" | "AUDIO";
+  }) => {
     if (customLoading) return;
     setCustomLoading(true);
     setCategoriesLoading(true);
     try {
+      const kind = target.mediaType ?? mediaType;
       const [detail, categories] = await Promise.all([
         fetchJson(`/api/admin/media/${target.id}`) as Promise<MediaDetail>,
-        fetchJson("/api/admin/categories") as Promise<{ items: CategoryListItem[] }>,
+        fetchJson(`/api/admin/categories?kind=${kind}`) as Promise<{ items: CategoryListItem[] }>,
       ]);
       setCategoryNodes(categories.items ?? []);
       customForm.setFieldsValue({
@@ -719,7 +1061,7 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
       setCustomTarget(target);
     } catch (e) {
       if ((e as Error).message !== "未登录") {
-        message.error(e instanceof Error ? e.message : "自定义元数据加载失败");
+        message.error(e instanceof Error ? e.message : "分类、描述与标签加载失败");
       }
     } finally {
       setCustomLoading(false);
@@ -743,11 +1085,9 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
         }),
       })) as { customDataWritten?: boolean };
       if (res.customDataWritten === false) {
-        message.warning(
-          "自定义元数据已保存；metadata/{id}/custom.json 导出失败（不影响播放端下发，可稍后重新保存补齐）",
-        );
+        message.warning("分类、描述与标签已保存，但配置导出失败，可稍后重新保存补齐");
       } else {
-        message.success("自定义元数据已保存");
+        message.success("分类、描述与标签已保存");
       }
       setCustomTarget(null);
       void load();
@@ -758,6 +1098,63 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
       }
     } finally {
       setCustomSaving(false);
+    }
+  };
+
+  // ---- 独立自定义元数据（key → value；音视频通用）----
+
+  /** 打开自定义元数据编辑：先读详情回填当前键值 */
+  const openCustomFields = async (target: { id: string; title: string | null }) => {
+    if (customFieldsLoading) return;
+    setCustomFieldsLoading(true);
+    try {
+      const detail = (await fetchJson(`/api/admin/media/${target.id}`)) as MediaDetail;
+      setCustomFieldsRows(rowsFromCustomMetadata(detail.customMetadata));
+      setCustomFieldsTarget(target);
+    } catch (e) {
+      if ((e as Error).message !== "未登录") {
+        message.error(e instanceof Error ? e.message : "自定义元数据加载失败");
+      }
+    } finally {
+      setCustomFieldsLoading(false);
+    }
+  };
+
+  const openCustomFieldsWith = (
+    target: { id: string; title: string | null },
+    metadata: Record<string, string>,
+  ) => {
+    setCustomFieldsRows(rowsFromCustomMetadata(metadata));
+    setCustomFieldsTarget(target);
+  };
+
+  const handleCustomFieldsSave = async () => {
+    if (!customFieldsTarget) return;
+    const parsed = rowsToCustomMetadata(customFieldsRows);
+    if (!parsed.ok) {
+      message.error(parsed.message);
+      return;
+    }
+    setCustomFieldsSaving(true);
+    try {
+      const res = (await fetchJson(`/api/admin/media/${customFieldsTarget.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ custom_metadata: parsed.data }),
+      })) as { customDataWritten?: boolean };
+      if (res.customDataWritten === false) {
+        message.warning("自定义元数据已保存，但配置导出失败，可稍后重新保存补齐");
+      } else {
+        message.success("自定义元数据已保存");
+      }
+      setCustomFieldsTarget(null);
+      void load();
+    } catch (e) {
+      if ((e as Error).message !== "未登录") {
+        message.error(e instanceof Error ? e.message : "自定义元数据保存失败");
+      }
+    } finally {
+      setCustomFieldsSaving(false);
     }
   };
 
@@ -1110,9 +1507,17 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
   const moreMenu = (record: MediaListItem) => ({
     items: [
       { key: "transcode", icon: <ThunderboltOutlined />, label: "转码" },
-      { key: "subtitle", icon: <FontSizeOutlined />, label: "字幕管理" },
+      ...(mediaType === "VIDEO"
+        ? [{ key: "subtitle", icon: <FontSizeOutlined />, label: "字幕管理" }]
+        : []),
       { key: "lyrics", icon: <FileTextOutlined />, label: "歌词管理（TTML）" },
       { key: "custom", icon: <TagsOutlined />, label: "分类、描述与标签", disabled: customLoading },
+      {
+        key: "customMetadata",
+        icon: <FileTextOutlined />,
+        label: "自定义元数据",
+        disabled: customFieldsLoading,
+      },
       { key: "uploadedAt", icon: <ClockCircleOutlined />, label: "修改上传时间" },
       {
         key: "metadata",
@@ -1129,12 +1534,118 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
       else if (key === "transcode") void openTranscode(record);
       else if (key === "subtitle") setSubtitleTarget(record);
       else if (key === "lyrics") setLyricsTarget(record);
-      else if (key === "custom") void openCustomMetadata({ id: record.id, title: record.title });
+      else if (key === "custom")
+        void openCustomMetadata({
+          id: record.id,
+          title: record.title,
+          mediaType: record.mediaType ?? mediaType,
+        });
+      else if (key === "customMetadata")
+        void openCustomFields({ id: record.id, title: record.title });
       else if (key === "uploadedAt")
         openUploadedAtEditor({ id: record.id, title: record.title }, record.uploadedAt);
       else if (key === "metadata") void handleGenerateMetadata(record);
     },
   });
+
+  const batchCategoryColumns: ColumnsType<BatchCategoryItem> = [
+    {
+      title: "媒资 ID",
+      dataIndex: "id",
+      width: 150,
+      render: (id: string) => (
+        <Typography.Text code style={{ fontSize: 12 }}>
+          {id}
+        </Typography.Text>
+      ),
+    },
+    {
+      title: "名称",
+      dataIndex: "title",
+      width: 220,
+      ellipsis: true,
+      render: (title: string | null) => title ?? "—",
+    },
+    {
+      title: "分类",
+      key: "category",
+      render: (_, item) => (
+        <TreeSelect
+          showSearch
+          allowClear
+          treeDefaultExpandAll
+          treeNodeFilterProp="title"
+          style={{ width: "100%" }}
+          placeholder="默认归入「其他」"
+          value={item.categoryId || undefined}
+          onChange={(v) =>
+            setBatchCategoryItems((prev) =>
+              prev.map((row) =>
+                row.id === item.id ? { ...row, categoryId: v ? String(v) : "" } : row,
+              ),
+            )
+          }
+          treeData={categoryOptions}
+          loading={categoriesLoading}
+        />
+      ),
+    },
+  ];
+
+  const batchCustomColumns: ColumnsType<BatchCustomItem> = [
+    {
+      title: "媒资 ID",
+      dataIndex: "id",
+      width: 140,
+      render: (id: string) => (
+        <Typography.Text code style={{ fontSize: 12 }}>
+          {id}
+        </Typography.Text>
+      ),
+    },
+    {
+      title: "名称",
+      dataIndex: "title",
+      width: 180,
+      ellipsis: true,
+      render: (title: string | null) => title ?? "—",
+    },
+    {
+      title: "自定义元数据",
+      key: "metadata",
+      render: (_, item) => (
+        <CustomMetadataFieldsEditor
+          rows={item.rows}
+          onChange={(rows) =>
+            setBatchCustomItems((prev) =>
+              prev.map((row) => (row.id === item.id ? { ...row, rows } : row)),
+            )
+          }
+        />
+      ),
+    },
+  ];
+
+  // 顶栏批量操作下拉（平铺按钮收敛为单个 dropdown）
+  const batchMenu = {
+    items: [
+      {
+        key: "upload",
+        icon: <CloudUploadOutlined />,
+        label: `批量上传${mediaType === "AUDIO" ? "封面 / 歌词" : "封面 / 字幕"}`,
+      },
+      { key: "category", icon: <TagsOutlined />, label: "批量修改分类" },
+      { key: "customMetadata", icon: <FileTextOutlined />, label: "批量修改自定义元数据" },
+      { type: "divider" as const },
+      { key: "delete", icon: <DeleteOutlined />, label: "批量删除", danger: true },
+    ],
+    onClick: ({ key }: { key: string }) => {
+      if (key === "upload") setBatchUploadOpen(true);
+      else if (key === "category") void openBatchCategory();
+      else if (key === "customMetadata") openBatchCustomMetadata();
+      else if (key === "delete") handleBatchDelete();
+    },
+  };
 
   // 封面上传（双模式共用，spec.md §2.3）：手动上传的 File 与截帧导出的 JPEG Blob（包装成 File）
   // 都走同一端点 POST /api/admin/media/{id}/cover?filename=…，服务端逻辑无差别；
@@ -1220,6 +1731,7 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
       categoryIds: (tableFilters.category as string[] | null) ?? [],
       presence: {
         subtitles: readPresence(tableFilters.subtitleCount),
+        lyrics: readPresence(tableFilters.lyricsCount),
         cover: readPresence(tableFilters.posterKey),
         products: readPresence(tableFilters.products),
         description: readPresence(tableFilters.description),
@@ -1227,6 +1739,56 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
     };
     setFilters((prev) => (isSameMediaFilters(prev, nextFilters) ? prev : nextFilters));
   };
+
+  // 字幕 / 歌词列：视频管理字幕，音频只管理 TTML 歌词（音频不再提供字幕入口）
+  const subtitleOrLyricsColumn: ColumnsType<MediaListItem> =
+    mediaType === "AUDIO"
+      ? [
+          {
+            title: "歌词",
+            dataIndex: "lyricsCount",
+            width: 110,
+            filters: presenceFilters,
+            filterMultiple: false,
+            filteredValue: presenceValue("lyrics"),
+            render: (count: number, row) =>
+              count ? (
+                <Button
+                  type="link"
+                  size="small"
+                  style={{ padding: 0 }}
+                  onClick={() => setLyricsTarget(row)}
+                >
+                  {count} 条
+                </Button>
+              ) : (
+                <Tag color="default">无</Tag>
+              ),
+          },
+        ]
+      : [
+          {
+            title: "字幕",
+            dataIndex: "subtitleCount",
+            width: 110,
+            filters: presenceFilters,
+            filterMultiple: false,
+            filteredValue: presenceValue("subtitles"),
+            render: (count: number, row) =>
+              count ? (
+                <Button
+                  type="link"
+                  size="small"
+                  style={{ padding: 0 }}
+                  onClick={() => setSubtitleTarget(row)}
+                >
+                  {count} 条
+                </Button>
+              ) : (
+                <Tag color="default">无</Tag>
+              ),
+          },
+        ];
 
   const columns: ColumnsType<MediaListItem> = [
     {
@@ -1237,18 +1799,20 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
       filters: presenceFilters,
       filterMultiple: false,
       filteredValue: presenceValue("cover"),
-      render: (posterKey: string | null, record) =>
-        posterKey ? (
+      render: (posterKey: string | null, record) => {
+        const isAudio = (record.mediaType ?? mediaType) === "AUDIO";
+        return posterKey ? (
           <Image
             src={`/api/admin/media/${record.id}/cover`}
             alt={`封面：${record.title ?? record.id}`}
-            width={84}
+            width={isAudio ? 48 : 84}
             height={48}
             style={{ objectFit: "cover", borderRadius: 4, background: "#f5f5f5" }}
           />
         ) : (
           <Tag color="default">未设置</Tag>
-        ),
+        );
+      },
     },
     {
       // 展示名（第二行放媒资 ID，右侧复制按钮；ID 与 original 文件名永不改变，intent.md）
@@ -1420,27 +1984,7 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
           <Tag color="default">无</Tag>
         ),
     },
-    {
-      title: "字幕",
-      dataIndex: "subtitleCount",
-      width: 110,
-      filters: presenceFilters,
-      filterMultiple: false,
-      filteredValue: presenceValue("subtitles"),
-      render: (count: number, row) =>
-        count ? (
-          <Button
-            type="link"
-            size="small"
-            style={{ padding: 0 }}
-            onClick={() => setSubtitleTarget(row)}
-          >
-            {count} 条
-          </Button>
-        ) : (
-          <Tag color="default">无</Tag>
-        ),
-    },
+    ...subtitleOrLyricsColumn,
     {
       // 操作列固定右侧（横向滚动时始终可见），左侧各列随 scroll.x 滚动
       title: "操作",
@@ -1487,12 +2031,23 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
       title="存储媒资列表"
       subTitle={
         filtersActive
-          ? `筛出 ${visibleItems.length} / 共 ${items.length} 个视频`
-          : `共 ${items.length} 个视频`
+          ? `筛出 ${visibleItems.length} / 共 ${typedItems.length} 个${mediaType === "AUDIO" ? "音频" : "视频"}`
+          : `共 ${typedItems.length} 个${mediaType === "AUDIO" ? "音频" : "视频"}`
       }
       bordered={false}
       extra={
-        <Space>
+        <Space wrap>
+          {selectedIds.length > 0 && (
+            <>
+              <Typography.Text strong>已选 {selectedIds.length} 项</Typography.Text>
+              <Dropdown trigger={["click"]} menu={batchMenu}>
+                <Button icon={<DownOutlined />}>批量操作</Button>
+              </Dropdown>
+              <Button type="link" onClick={() => setSelectedIds([])}>
+                取消选择
+              </Button>
+            </>
+          )}
           {filtersActive && <Button onClick={resetFilters}>清空筛选</Button>}
           {/* 上传（2026-11-29 起视频 / 音频统一到 /upload，spec.md §9.1），本页不再内联上传 */}
           <Button type="primary" icon={<CloudUploadOutlined />} onClick={() => router.push("/upload")}>
@@ -1518,6 +2073,11 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
           columns={columns}
           dataSource={visibleItems}
           loading={loading}
+          rowSelection={{
+            selectedRowKeys: selectedIds,
+            preserveSelectedRowKeys: true,
+            onChange: (keys) => setSelectedIds(keys.map(String)),
+          }}
           onChange={handleTableChange}
           pagination={{
             current: page,
@@ -1628,7 +2188,7 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
                 <Image
                   src={`/api/admin/media/${detail.id}/cover`}
                   alt={`封面：${detail.title ?? detail.id}`}
-                  width={84}
+                  width={detail.mediaType === "AUDIO" ? 48 : 84}
                   height={48}
                   style={{ objectFit: "cover", borderRadius: 4, background: "#f5f5f5" }}
                 />
@@ -1673,7 +2233,7 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
                 </Typography.Text>
               )}
             </Descriptions.Item>
-            <Descriptions.Item label="自定义元数据" span={2}>
+            <Descriptions.Item label="分类、描述与标签" span={2}>
               <div style={{ display: "flex", flexDirection: "column", gap: 6, width: "100%" }}>
                 <div style={CELL}>
                   <Typography.Text type="secondary">分类：</Typography.Text>
@@ -1684,7 +2244,7 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
                   )}
                 </div>
                 <div style={CELL}>
-                  <Typography.Text type="secondary">视频描述：</Typography.Text>
+                  <Typography.Text type="secondary">描述：</Typography.Text>
                   {detail.custom.description ?? "—"}
                 </div>
                 <div style={CELL}>
@@ -1706,9 +2266,43 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
                     size="small"
                     icon={<EditOutlined />}
                     onClick={() => {
-                      const target = { id: detail.id, title: detail.title };
+                      const target = {
+                        id: detail.id,
+                        title: detail.title,
+                        mediaType: detail.mediaType,
+                      };
                       setDetailOpen(false);
                       void openCustomMetadata(target);
+                    }}
+                  >
+                    编辑分类、描述与标签
+                  </Button>
+                </Space>
+              </div>
+            </Descriptions.Item>
+            <Descriptions.Item label="自定义元数据" span={2}>
+              <div style={{ display: "flex", flexDirection: "column", gap: 6, width: "100%" }}>
+                {Object.entries(detail.customMetadata ?? {}).length ? (
+                  Object.entries(detail.customMetadata).map(([key, value]) => (
+                    <div key={key} style={CELL}>
+                      <Typography.Text type="secondary">{key}：</Typography.Text>
+                      <Typography.Text style={{ wordBreak: "break-word" }}>
+                        {value || "—"}
+                      </Typography.Text>
+                    </div>
+                  ))
+                ) : (
+                  <Typography.Text type="secondary">未设置</Typography.Text>
+                )}
+                <Space size={8}>
+                  <Button
+                    size="small"
+                    icon={<EditOutlined />}
+                    onClick={() => {
+                      const metadata = detail.customMetadata ?? {};
+                      const target = { id: detail.id, title: detail.title };
+                      setDetailOpen(false);
+                      openCustomFieldsWith(target, metadata);
                     }}
                   >
                     编辑自定义元数据
@@ -1772,7 +2366,7 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
         </Form>
       </Modal>
 
-      {/* 自定义元数据（分类 / 描述 / 标签，spec.md §8）：保存即重算 custom_data 投影并导出 custom.json；
+      {/* 分类、描述与标签（spec.md §8）：保存即重算 custom_data 投影并导出 custom.json；
           分类树在「分类管理」页维护（无限层级），此处为 TreeSelect 选择 */}
       <Modal
         open={customTarget !== null}
@@ -1802,10 +2396,10 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
           </Form.Item>
           <Form.Item
             name="description"
-            label="视频描述"
+            label="描述"
             rules={[{ max: 191, message: "描述最多 191 个字符" }]}
           >
-            <Input.TextArea rows={3} maxLength={191} showCount placeholder="视频描述（可选）" />
+            <Input.TextArea rows={3} maxLength={191} showCount placeholder="描述（可选）" />
           </Form.Item>
           <Form.Item
             name="tags"
@@ -1837,6 +2431,25 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
             />
           </Form.Item>
         </Form>
+      </Modal>
+
+      {/* 独立自定义元数据（key → value；音视频通用）：与分类、描述、标签独立存储与编辑 */}
+      <Modal
+        open={customFieldsTarget !== null}
+        title={`自定义元数据：${customFieldsTarget?.title ?? customFieldsTarget?.id ?? ""}`}
+        okText="保存"
+        cancelText="取消"
+        confirmLoading={customFieldsSaving}
+        onOk={() => void handleCustomFieldsSave()}
+        onCancel={() => setCustomFieldsTarget(null)}
+        destroyOnHidden
+      >
+        <Space direction="vertical" style={{ width: "100%" }} size={8}>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            自定义键值对，音视频通用，与分类、描述、标签互不影响
+          </Typography.Text>
+          <CustomMetadataFieldsEditor rows={customFieldsRows} onChange={setCustomFieldsRows} />
+        </Space>
       </Modal>
 
       {/* 转码：**多选**模板发起（M2，ADR-0008/0014）；每个模板各出一套产物，
@@ -2010,6 +2623,134 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
           删除：仅移除该模板子树的存储对象；加密密钥与转码任务历史保留。存在进行中的同模板任务时拒绝删除。
         </Typography.Paragraph> */}
       </Drawer>
+
+      {/* 批量修改分类：两种方式——修改全部（统一一个分类框）/ 单独修改（逐行选择） */}
+      <Modal
+        open={batchCategoryOpen}
+        title={`批量修改分类（已选 ${selectedIds.length} 个媒资）`}
+        width={900}
+        okText="保存"
+        cancelText="取消"
+        confirmLoading={batchSaving}
+        onOk={() => void handleBatchCategorySave()}
+        onCancel={() => setBatchCategoryOpen(false)}
+        destroyOnHidden
+      >
+        <Tabs
+          activeKey={batchCategoryMode}
+          onChange={(key) => setBatchCategoryMode(key as BatchEditMode)}
+          items={[
+            {
+              key: "all",
+              label: "修改全部",
+              children: (
+                <Space direction="vertical" style={{ width: "100%" }} size={8}>
+                  <TreeSelect
+                    showSearch
+                    allowClear
+                    treeDefaultExpandAll
+                    treeNodeFilterProp="title"
+                    style={{ width: "100%" }}
+                    placeholder="选择分类（不选 = 默认分类「其他」）"
+                    value={batchCategoryId}
+                    onChange={(v) => setBatchCategoryId(v)}
+                    treeData={categoryOptions}
+                    loading={categoriesLoading}
+                  />
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    仅显示当前媒资类型的分类；所选媒资统一改为该分类
+                  </Typography.Text>
+                </Space>
+              ),
+            },
+            {
+              key: "individual",
+              label: "单独修改",
+              children: (
+                <Table<BatchCategoryItem>
+                  rowKey="id"
+                  columns={batchCategoryColumns}
+                  dataSource={batchCategoryItems}
+                  size="small"
+                  pagination={false}
+                  scroll={{ y: 380 }}
+                  locale={{ emptyText: "未选择媒资" }}
+                />
+              ),
+            },
+          ]}
+        />
+      </Modal>
+
+      {/* 批量修改自定义元数据：两种方式——修改全部（统一一组键值）/ 单独修改（逐行编辑已有键值） */}
+      <Modal
+        open={batchCustomOpen}
+        title={`批量修改自定义元数据（已选 ${selectedIds.length} 个媒资）`}
+        width={1040}
+        okText="保存"
+        cancelText="取消"
+        confirmLoading={batchCustomSaving}
+        onOk={() => void handleBatchCustomMetadataSave()}
+        onCancel={() => setBatchCustomOpen(false)}
+        destroyOnHidden
+      >
+        <Tabs
+          activeKey={batchCustomMode}
+          onChange={(key) => setBatchCustomMode(key as BatchEditMode)}
+          items={[
+            {
+              key: "all",
+              label: "修改全部",
+              children: (
+                <Space direction="vertical" style={{ width: "100%" }} size={10}>
+                  <CustomMetadataFieldsEditor rows={batchCustomRows} onChange={setBatchCustomRows} />
+                  <Space size={8}>
+                    <Switch
+                      checked={batchCustomOverwrite}
+                      onChange={setBatchCustomOverwrite}
+                      size="small"
+                    />
+                    <Typography.Text>覆盖已有内容</Typography.Text>
+                  </Space>
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    {batchCustomOverwrite
+                      ? "将使用本次填写的内容替换所选媒资原有的自定义元数据"
+                      : "同名的键会覆盖，未填写的键保留"}
+                  </Typography.Text>
+                </Space>
+              ),
+            },
+            {
+              key: "individual",
+              label: "单独修改",
+              children: (
+                <Table<BatchCustomItem>
+                  rowKey="id"
+                  columns={batchCustomColumns}
+                  dataSource={batchCustomItems}
+                  size="small"
+                  pagination={false}
+                  scroll={{ x: 900, y: 420 }}
+                  locale={{ emptyText: "未选择媒资" }}
+                />
+              ),
+            },
+          ]}
+        />
+      </Modal>
+
+      {/* 批量上传：弹窗内按行列出所选媒资，拖入对应上传框即上传 */}
+      <BatchUploadModal
+        open={batchUploadOpen}
+        mediaType={mediaType}
+        items={selectedMediaItems.map((m) => ({
+          id: m.id,
+          title: m.title,
+          lyricsCount: m.lyricsCount,
+        }))}
+        onClose={() => setBatchUploadOpen(false)}
+        onUploaded={() => void load()}
+      />
 
       {/* 字幕管理（M4，spec.md §7）：一媒资多轨 WebVTT 的上传 / 编辑 / 替换内容 / 删除 */}
       <SubtitleManager

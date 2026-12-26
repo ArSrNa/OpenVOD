@@ -18,6 +18,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   if (!id) return apiError("bad_request", "缺少 id", 400);
   try {
     const result = await completeUpload(id);
+    if (result.duplicate) return apiJson(result, 200);
     after(async () => {
       await dispatchHookEvent(
         "media.upload.completed",

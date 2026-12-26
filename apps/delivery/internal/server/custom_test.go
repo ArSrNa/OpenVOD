@@ -3,6 +3,7 @@ package server
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -89,6 +90,33 @@ func TestParseCustomMetadataWhitelist(t *testing.T) {
 			raw:  nullString(`{"tags":"4K"}`, true),
 			want: `{}`,
 		},
+		{
+			name: "独立自定义元数据 custom_metadata 原样下发（键 trim、非字符串值丢弃、空键丢弃）",
+			raw: nullString(
+				`{"custom_metadata":{" 作者 ":"张三","年份":"2026","空":"","坏":42," ":"x"}}`,
+				true,
+			),
+			want: `{"custom_metadata":{"作者":"张三","年份":"2026","空":""}}`,
+		},
+		{
+			name: "custom_metadata 类型非对象 → 丢弃",
+			raw:  nullString(`{"custom_metadata":["a","b"]}`, true),
+			want: `{}`,
+		},
+		{
+			name: "custom_metadata 为空白对象 → 丢弃",
+			raw:  nullString(`{"custom_metadata":{}}`, true),
+			want: `{}`,
+		},
+		{
+			name: "custom_metadata 超长键 / 超长值 → 丢弃该项",
+			raw: nullString(
+				`{"custom_metadata":{"`+strings.Repeat("k", 65)+`":"x","ok":"`+
+					strings.Repeat("v", 513)+`","keep":"1"}}`,
+				true,
+			),
+			want: `{"custom_metadata":{"keep":"1"}}`,
+		},
 	}
 
 	for _, tt := range tests {
@@ -128,5 +156,27 @@ func TestParseCustomTagsCap(t *testing.T) {
 	}
 	if len(tags) != maxCustomTags {
 		t.Fatalf("标签数 = %d，期望上限 %d", len(tags), maxCustomTags)
+	}
+}
+
+func TestParseCustomMetadataMapCap(t *testing.T) {
+	items := make(map[string]string, maxCustomMetadataEntries+5)
+	for i := 0; i < maxCustomMetadataEntries+5; i++ {
+		items[fmt.Sprintf("k-%03d", i)] = "v"
+	}
+	raw, err := json.Marshal(map[string]interface{}{"custom_metadata": items})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := parseCustomMetadata(nullString(string(raw), true))
+	metadata, ok := got[customKeyCustomMetadata].(map[string]string)
+	if !ok {
+		t.Fatalf("custom_metadata 未被下发：%v", got)
+	}
+	if len(metadata) != maxCustomMetadataEntries {
+		t.Fatalf("自定义元数据条数 = %d，期望上限 %d", len(metadata), maxCustomMetadataEntries)
+	}
+	if metadata["k-000"] != "v" {
+		t.Fatalf("按排序截断应保留 k-000，实际值 = %q", metadata["k-000"])
 	}
 }

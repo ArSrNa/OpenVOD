@@ -89,14 +89,16 @@
 
 | 端点 | 请求 | 成功响应 | 主要错误 |
 |---|---|---|---|
-| `GET /api/admin/media` | — | `200 {total, items[]}`；条目 = `{id, title\|null, mediaType:"VIDEO"\|"AUDIO", status\|null, posterKey\|null, category\|null, description\|null, tags[], ext, key, size, lastModified?, uploadedAt\|null, assets{proceed,cover,metadata}, products[], subtitleCount, lyricsCount}`（ADR-0023/0024） | `500` |
-| `POST /api/admin/media/upload/init?filename=<name>&title=<可选展示名>` | — | `201 {id, title, type, ext, key, uploadUrl, expiresAt}`；`uploadUrl` = `original/{id}.{ext}` 的预签名 **PUT**（TTL 6h，不经 CDN）；`type` 按扩展名推断（音频扩展名 → `AUDIO`，ADR-0023）；触发 `media.upload.started` | `400` 缺 `filename` / 无法识别扩展名；`500` 预签名或 DB 失败 |
-| `POST /api/admin/media/upload/complete` | JSON `{id}` | `200 {id, title, type, ext, key, size, metadata:{status:"pending"}}`；HEAD 确认对象后异步生成元数据（同旧上传端点，best-effort，可手动 `POST /{id}/metadata` 重跑）；触发 `media.upload.completed` | `400` 缺 id / id 形状非法；`404` 占位行不存在；`409` 对象未写入（上传中断）；`500` |
+| `GET /api/admin/media` | — | `200 {total, items[]}`；条目 = `{id, title\|null, mediaType:"VIDEO"\|"AUDIO", status\|null, posterKey\|null, category\|null, description\|null, tags[], customMetadata, ext, key, size, lastModified?, uploadedAt\|null, assets{proceed,cover,metadata}, products[], subtitleCount, lyricsCount}`（ADR-0023/0024） | `500` |
+| `POST /api/admin/media/upload/init?filename=<name>&title=<可选展示名>&hash=<可选64位SHA-256>` | — | 正常 `201 {duplicate:false, id, title, type, ext, key, uploadUrl, expiresAt}`；`uploadUrl` = `original/{id}.{ext}` 的预签名 **PUT**（TTL 6h，不经 CDN）；`type` 按扩展名推断（音频扩展名 → `AUDIO`，ADR-0023）；触发 `media.upload.started`。带 `hash` 且已有同内容媒资（原文件存在）→ `200 {duplicate:true, existing:{id,title,type}}`：不建占位行、不签发上传地址、不触发上传事件（ADR-0032） | `400` 缺 `filename` / 无法识别扩展名 / `hash` 不是 64 位十六进制；`500` 预签名或 DB 失败 |
+| `POST /api/admin/media/upload/complete` | JSON `{id}` | 正常 `200 {duplicate:false, id, title, type, ext, key, size, metadata:{status:"pending"}}`；HEAD 确认对象后异步生成元数据（同旧上传端点，best-effort，可手动 `POST /{id}/metadata` 重跑）；触发 `media.upload.completed`。同内容已有更早媒资 → 删除本次对象与占位行，返回 `200 {duplicate:true, existing:{id,title,type}}`（ADR-0032） | `400` 缺 id / id 形状非法；`404` 占位行不存在；`409` 对象未写入（上传中断）；`500` |
 | `POST /api/admin/media/upload/abort` | JSON `{id, reason?}` | `200 {aborted: boolean}`；删残留对象与占位行，幂等；`reason` 缺省 / `cancelled` → `media.upload.aborted`，其它原因 → `media.upload.failed`（`OPENVOD_ERROR` = reason） | `400` 缺 id；`409` 已产生转码产物（改走 `DELETE /api/admin/media/{id}`）；`500` |
-| `POST /api/admin/media/upload?filename=<name>&title=<可选展示名>` | **原始字节流**（`Content-Type` 任意，流式接收） | `201 {id, title, type, ext, key, size, metadata}`；**旧流式端点，管理端 2026-11-17 起不再调用（保留兼容）**，**不触发上传事件**（元数据就绪仍会触发）；上传完毕后异步自动生成元数据（2026-09-30）：响应**立即返回**、`metadata = {status:"pending"}`，探测在响应发送后由后台任务执行（Next `after()`：ffprobe → `metadata/{id}/probe.json` + `media.probe` / `duration_ms`）——best-effort，失败只告警（可手动 `POST /{id}/metadata` 重跑）；管理端以**递增间隔轮询详情**直至 `probe` 就绪（约 30s 上限） | `400` 空体 / 缺 `filename` / 无法识别扩展名；`500` 存储或 DB 失败（自动探测失败**不算**上传失败） |
-| `GET /api/admin/media/{id}` | 路径 `id` 为纯数字 | `200` 详情：`{id, title, mediaType, status, ext, size, lastModified, uploadedAt\|null, createdAt, updatedAt, durationMs, posterKey, sourceKey, probe, custom{category,description,tags}, customData, assets{...}, products[], productSettings{visible_template_ids,default_template_id}}`（`mediaType` 见 ADR-0023；`probe` 含音频字段） | `400` ID 形状非法；`404` 媒资不存在 |
-| `PATCH /api/admin/media/{id}` 🆕 | `UpdateMediaRequest`（见下） | `200` 按传入字段增量返回：`{id, title?, custom?, customData?, customDataKey?, customDataWritten?}` | `400` 校验失败 / 至少一字段；`404` 媒资未入库或分类不存在；`500` |
+| `POST /api/admin/media/upload?filename=<name>&title=<可选展示名>` | **原始字节流**（`Content-Type` 任意，流式接收） | 正常 `201 {duplicate:false, id, title, type, ext, key, size, metadata}`；同内容已有媒资 → 删除本次对象与占位行，返回 `200 {duplicate:true, existing:{id,title,type}}`（ADR-0032）。**旧流式端点，管理端 2026-11-17 起不再调用（保留兼容）**，**不触发上传事件**（元数据就绪仍会触发）；上传完毕后异步自动生成元数据（2026-09-30）：响应**立即返回**、`metadata = {status:"pending"}`，探测在响应发送后由后台任务执行（Next `after()`：ffprobe → `metadata/{id}/probe.json` + `media.probe` / `duration_ms`）——best-effort，失败只告警（可手动 `POST /{id}/metadata` 重跑）；管理端以**递增间隔轮询详情**直至 `probe` 就绪（约 30s 上限） | `400` 空体 / 缺 `filename` / 无法识别扩展名；`500` 存储或 DB 失败（自动探测失败**不算**上传失败） |
+| `GET /api/admin/media/{id}` | 路径 `id` 为纯数字 | `200` 详情：`{id, title, mediaType, status, ext, size, lastModified, uploadedAt\|null, createdAt, updatedAt, durationMs, posterKey, sourceKey, probe, custom{category,description,tags}, customMetadata, customData, assets{...}, products[], productSettings{visible_template_ids,default_template_id}}`（`mediaType` 见 ADR-0023；`probe` 含音频字段；`customMetadata` 为独立 key-value 自定义元数据） | `400` ID 形状非法；`404` 媒资不存在 |
+| `PATCH /api/admin/media/{id}` 🆕 | `UpdateMediaRequest`（见下） | `200` 按传入字段增量返回：`{id, title?, custom?, customMetadata?, customData?, customDataKey?, customDataWritten?}` | `400` 校验失败 / 至少一字段；`404` 媒资未入库或分类不存在；`500` |
 | `DELETE /api/admin/media/{id}` | — | `200 {removed: boolean}`；删除成功后触发 `media.deleted` | `400` ID 形状非法；`500` |
+| `DELETE /api/admin/media/batch`（2026-12-26 增） | `BatchDeleteMediaRequest`：`{ids: string[]}`（1–200，去重） | `200 {deleted: string[], failed: [{id, message}]}`；逐条删除，成功项逐条触发 `media.deleted`；审计 `media.batch_delete` | `400` 校验失败；部分失败在 `failed` 回报 |
+| `PATCH /api/admin/media/batch`（2026-12-26 增） | `BatchUpdateMediaRequest`（按 `field` 区分）：`{field:"category", ids: string[], category_id: string\|null}`（`null` = 迁回默认分类「其他」）或 `{field:"custom_metadata", ids: string[], custom_metadata: Record<string,string>, overwrite?: boolean}`（默认合并写入，`overwrite=true` 整体替换） | `200 {updated: string[], failed: [{id, message}]}`；分类修改逐条重算投影并导出 `custom.json`；自定义元数据修改逐条写入后同步导出；审计 `media.batch_category_update` / `media.batch_custom_metadata_update`。管理端「修改全部」走本端点；「单独修改」逐条调用 `PATCH /api/admin/media/{id}` | `400` 校验失败；分类不存在 / 类型不符等按条回报在 `failed` |
 | `GET /api/admin/media/{id}/original` | — | `302` → 对象存储预签名 GET（TTL 600s，可经 `STORAGE_CDN_BASE_URL`）；响应 `no-store` | `404` 原始文件不存在 |
 | `GET /api/admin/media/{id}/cover` | — | `302` → 预签名 GET（600s）；`no-store` | `404` 未设置封面 |
 | `POST /api/admin/media/{id}/cover?filename=<name>` | **原始图片字节流**（jpg/png/webp/gif/avif） | `201 {key}` | `400` 空体 / 缺 filename / 非图片；`404` 媒资未入库；`500` |
@@ -116,11 +118,12 @@
 | `description` | `string \| null`，≤ 191（`MEDIA_DESCRIPTION_MAX`） | **视频（媒资）自身的描述**；`null` = 清空。与分类描述（`media_categories.description`，见 §1.2）完全独立 |
 | `tags` | `string[] \| null`，≤ 20 张（`MEDIA_TAGS_MAX`）、每张 trim 后 1..32（`MEDIA_TAG_LENGTH_MAX`） | 业务标签；`null` / `[]` = 清空；服务端去首尾空白、按首现顺序去重 |
 | `category_id` | `string \| null` | 归属分类；**`null` = 归入默认分类「其他」**；给具体 id 时分类必须存在（否则 404） |
+| `custom_metadata` 🆕 | `Record<string,string> \| null`，最多 50 项；键 trim 后 1..64 且不重复；值 ≤512 | **独立自定义元数据（key-value）**，音视频通用，与分类 / 描述 / 标签分开存储；整体替换，`null` / `{}` = 清空 |
 | `uploaded_at` 🆕 | ISO 8601 字符串（`Z` / 带时区偏移）`\| null` | **自定义上传时间**（spec.md §3.1）；`null` = 恢复默认（回退存储对象原始写入时间）。影响管理端「上传时间」展示与分发端列表排序回退链，**不进入**自定义元数据投影 / 分发端下发（审计 `media.uploaded_at_update`） |
 
-副作用（`description` / `tags` / `category_id` 任一命中，审计 `media.metadata_update`）：
+副作用（`description` / `tags` / `category_id` / `custom_metadata` 任一命中，审计 `media.metadata_update`）：
 
-1. 重算自定义元数据投影（保留白名单外扩展键）→ 写 `media.custom_data`；
+1. 重算分类 / 描述 / 标签投影（保留白名单外扩展键）并写入 / 合并独立自定义元数据 → 写 `media.custom_data`（独立自定义元数据存放于 `custom_data.custom_metadata`）；
 2. best-effort 导出 `metadata/{id}/custom.json`（失败只在响应里 `customDataWritten=false`，**不回滚 DB**）。
 
 请求 / 响应示例：
@@ -213,20 +216,20 @@ DELETE /api/admin/categories/cother00000000000000000    # 默认分类
 | 端点 | 请求 | 成功响应 | 主要错误 |
 |---|---|---|---|
 | `GET /api/admin/media/{id}/subtitles` | — | `200 {items[]}`；轨道 = `{id, lang, source_format:"VTT"\|"SRT"\|"LRC", label, is_default, status, bytes, content_version, storage_key, storage_ok\|null, created_at, updated_at}` | `400` ID 形状；`404` 媒资未入库 |
-| `POST /api/admin/media/{id}/subtitles?lang=<BCP-47>&label=<名>&is_default=<true\|1>` | **原始字幕字节流**（`.vtt` / `.srt` / `.lrc` 自动识别，统一转 WebVTT 存储，≤5 MiB，ADR-0024） | `201 {item}` | `400` 空体 / 语言标签非法 / 字幕校验失败；`409` 同媒资同语言；`404` 媒资未入库 |
+| `POST /api/admin/media/{id}/subtitles?lang=<BCP-47>&label=<名>&is_default=<true\|1>` | **原始字幕字节流**（`.vtt` / `.srt` / `.lrc` 自动识别，统一转 WebVTT 存储，≤5 MiB，ADR-0024） | `201 {item}` | `400` 空体 / 语言标签非法 / 字幕校验失败 / 音频媒资不接受字幕（请用 TTML 歌词）；`409` 同媒资同语言；`404` 媒资未入库 |
 | `PATCH /api/admin/media/{id}/subtitles/{trackId}` | `{label?, lang?, is_default?}`（至少一字段） | `200 {item}` | `400`；`409` 改语言撞轨；`404` 轨道不存在 |
 | `DELETE /api/admin/media/{id}/subtitles/{trackId}` | — | `200 {removed: true, item}` | `404` |
 | `GET /api/admin/media/{id}/subtitles/{trackId}/content` | — | `200` 原始字节，`Content-Type: text/vtt; charset=utf-8`，`no-store` | `404` 轨道 / 对象缺失 |
-| `PUT /api/admin/media/{id}/subtitles/{trackId}/content` | **原始字幕字节流**（同校验管道） | `200 {item}`（就地覆盖同一对象，键不变；`content_version` +1，ADR-0009 2026-11-13 修订） | `400` 校验失败；`404` |
+| `PUT /api/admin/media/{id}/subtitles/{trackId}/content` | **原始字幕字节流**（同校验管道） | `200 {item}`（就地覆盖同一对象，键不变；`content_version` +1，ADR-0009 2026-11-13 修订） | `400` 校验失败 / 音频媒资不接受字幕；`404` |
 
-语言按 BCP-47（输入兼容 `zh_CN` / `en_US`，服务端归一化）；首条轨道自动成为默认轨；`trackId` 为 cuid 形状。
+语言按 BCP-47（输入兼容 `zh_CN` / `en_US`，服务端归一化）；首条轨道自动成为默认轨；`trackId` 为 cuid 形状。音频媒资（`mediaType=AUDIO`）不再提供字幕上传，只用 TTML 歌词。
 
 ### 1.3b TTML 歌词轨（ADR-0024，与字幕分开）
 
 | 端点 | 请求 | 成功响应 | 主要错误 |
 |---|---|---|---|
 | `GET /api/admin/media/{id}/lyrics` | — | `200 {items[]}`；轨道 = `{id, label, is_default, status, bytes, content_version, storage_key, storage_ok\|null, created_at, updated_at}` | `400` ID 形状；`404` 媒资未入库 |
-| `POST /api/admin/media/{id}/lyrics?label=<名>&is_default=<true\|1>` | **原始 TTML 字节流**（原样存储，≤5 MiB） | `201 {item}`；落 `proceed/{id}/lyrics/{trackId}.ttml` | `400` 空体 / 非 UTF-8 / 非 TTML / 展示名非法；`404` 媒资未入库 |
+| `POST /api/admin/media/{id}/lyrics?label=<名>&is_default=<true\|1>&filename=<可选文件名>` | **原始 TTML 字节流**（原样存储，≤5 MiB；`filename` 提供时只接受 `.ttml`） | `201 {item}`；落 `proceed/{id}/lyrics/{trackId}.ttml` | `400` 空体 / 非 UTF-8 / 非 TTML（根元素须为 `<tt>`）/ 非 `.ttml` 扩展名 / 展示名非法；`404` 媒资未入库 |
 | `PATCH /api/admin/media/{id}/lyrics/{trackId}` | `{label?, is_default?}`（至少一字段） | `200 {item}` | `400`；`404` 轨道不存在 |
 | `DELETE /api/admin/media/{id}/lyrics/{trackId}` | — | `200 {id}` | `404` |
 | `GET /api/admin/media/{id}/lyrics/{trackId}/content` | — | `200` 原始 TTML，`Content-Type: application/ttml+xml; charset=utf-8`，`no-store` | `404` 轨道 / 对象缺失 |
@@ -510,7 +513,7 @@ JWT 为 ES256（P-256）compact JWS，header `{alg,typ,kid}`，claims `{iss,sub,
 
 #### 🆕 `custom`：自定义元数据公开白名单（spec.md §8.4 / ADR-0016）
 
-来源：管理端写入的 `media.custom_data` 投影（分类 / 描述 / 标签）。分发端**只下发白名单内的三个键**，
+来源：管理端写入的 `media.custom_data`（分类 / 描述 / 标签投影 + 独立自定义元数据 `custom_metadata`）。分发端**只下发白名单内的四个键**，
 其余键（含内部扩展字段）一律丢弃；值为空则**该键不出现**；整体恒为对象（无内容为 `{}`，不是 `null`）。
 
 | 键 | 类型 | 规则 |
@@ -518,9 +521,10 @@ JWT 为 ES256（P-256）compact JWS，header `{alg,typ,kid}`，claims `{iss,sub,
 | `category` | `{id, name, path}` | 三字段均 trim；**`id` 或 `path` 为空则整键丢弃**；`path` 为祖先路径快照（如 `电影 / 科幻`）；未设置分类时即默认分类「其他」 |
 | `description` | `string` | trim 后非空才下发 |
 | `tags` | `string[]` | 逐项 trim、丢弃空串、按首现顺序去重、上限 20 |
+| `custom_metadata` | `Record<string,string>` | 独立自定义元数据（音视频通用）；键 trim、空键 / 非字符串值 / 超长项丢弃，按排序截断上限 50，键 ≤64 / 值 ≤512；空对象不下发 |
 
 解析容错：列为 `NULL` / 空串 / 非法 JSON / 非对象 → `{}`，**播放链路不因元数据脏数据中断**。
-实现：`apps/delivery/internal/server/custom.go`（键名与 `@openvod/shared MEDIA_CUSTOM_KEYS` 手工对齐，单测 `custom_test.go`）。
+实现：`apps/delivery/internal/server/custom.go`（键名与 `@openvod/shared MEDIA_CUSTOM_KEYS` / `MEDIA_CUSTOM_METADATA_KEY` 手工对齐，单测 `custom_test.go`）。
 
 ### 2.2 播放会话：`POST /v1/media/{id}/play`
 

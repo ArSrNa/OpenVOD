@@ -72,6 +72,8 @@ export interface SubtitleUpdateData {
 export interface SubtitleDeps {
   /** 媒资是否存在（DB 行）；不存在即 404（与封面上传同口径） */
   mediaExists(mediaId: string): Promise<boolean>;
+  /** 是否为音频媒资：音频只允许 TTML 歌词，不再接受字幕上传（缺省按视频处理） */
+  isAudioMedia?(mediaId: string): Promise<boolean>;
   listTracks(mediaId: string): Promise<SubtitleRow[]>;
   findTrack(mediaId: string, trackId: string): Promise<SubtitleRow | null>;
   /** 同媒资 + 语言（归一化后）的轨道（唯一约束的应用层预检） */
@@ -128,6 +130,13 @@ function firstIssue(error: z.ZodError): string {
   return `${path}${issue?.message ?? "请求体校验失败"}`;
 }
 
+/** 音频媒资不支持字幕（只接受 TTML 歌词）：新建与覆盖统一拦截 */
+async function assertSubtitleAllowed(mediaId: string, deps: SubtitleDeps): Promise<void> {
+  if (deps.isAudioMedia && (await deps.isAudioMedia(mediaId))) {
+    throw new SubtitleError("bad_request", "音频媒资不支持字幕，请上传 TTML 歌词", 400);
+  }
+}
+
 async function toDto(row: SubtitleRow, deps: SubtitleDeps): Promise<SubtitleTrackDto> {
   return {
     id: row.id,
@@ -181,6 +190,7 @@ export async function createSubtitle(
   if (!(await deps.mediaExists(mediaId))) {
     throw new SubtitleError("not_found", `媒资不存在或未入库：${mediaId}`, 404);
   }
+  await assertSubtitleAllowed(mediaId, deps);
   const lang = wrapVtt(() => normalizeSubtitleLang(input.lang));
   const label = wrapVtt(() => normalizeSubtitleLabel(input.label));
   // 识别 VTT / SRT（SRT 自动转换）→ 校验 → 以 WebVTT（UTF-8 / LF / 无 BOM）存储（spec.md §7.3）
@@ -301,6 +311,7 @@ export async function replaceSubtitleContent(
   assertTrackId(trackId);
   const row = await deps.findTrack(mediaId, trackId);
   if (!row) throw new SubtitleError("not_found", `字幕轨道不存在：${trackId}`, 404);
+  await assertSubtitleAllowed(mediaId, deps);
 
   const body = new TextEncoder().encode(wrapVtt(() => toVttText(bytes)));
   await deps.putObject(row.storageKey, body);

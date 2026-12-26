@@ -1,15 +1,18 @@
 // 客户端上传队列（spec.md §9，2026-10-01）：模块级单例、纯 TS、不依赖 React，依赖注入便于单测。
 // 任务 = 一个文件；状态机单向流转（spec.md §9.2）：
-//   QUEUED → UPLOADING → METADATA → DONE；异常 → FAILED / 用户取消 → CANCELED；
+//   QUEUED → HASHING（算内容哈希查重）→ UPLOADING → METADATA → DONE；
+//   重复内容 → SKIPPED；异常 → FAILED / 用户取消 → CANCELED；
 //   仅 FAILED / CANCELED 可重试（回 QUEUED，重新入队）。
-// 并发上限 UPLOAD_CONCURRENCY = 2（前端常量，非服务端配置）：UPLOADING 占槽位，
+// 并发上限 UPLOAD_CONCURRENCY = 2（前端常量，非服务端配置）：HASHING / UPLOADING 占槽位，
 // 上传结束（→ METADATA）即让出槽位接续下一个；元数据轮询独立进行，不占上传槽位。
 // 切页不中断：单例存活于整个页面会话，组件卸载只解除订阅、不中止 XHR（spec.md §9.1 / §9.4）。
 // 不做跨刷新持久化：刷新即丢（未完成的直传由 abort 端点清理占位，§2.1）。
 // 2026-11-17：上传改为浏览器直传对象存储（lib/presigned-upload.ts，ADR-0005 上传路径），
 // 管理端只发 init / complete / abort 三个小请求，文件字节不经过管理端。
+// 2026-12-26：上传前浏览器端算 SHA-256，init 带 hash 查重；命中已有媒资直接 SKIPPED（ADR-0032）。
+import { computeFileSha256 } from "./file-hash";
 import { pollMetadataReady } from "./metadata-poll";
-import { uploadToStorage } from "./presigned-upload";
+import { uploadToStorage, type DirectUploadResult } from "./presigned-upload";
 import { UploadCanceledError, UploadUnauthorizedError } from "./xhr-upload";
 
 /** 上传并发槽位数（前端常量，spec.md §9.4：单请求流式上传独占出口带宽，2 路为折中） */
@@ -18,9 +21,11 @@ export const UPLOAD_CONCURRENCY = 2;
 export type UploadTaskStatus =
   | "PENDING"
   | "QUEUED"
+  | "HASHING"
   | "UPLOADING"
   | "METADATA"
   | "DONE"
+  | "SKIPPED"
   | "FAILED"
   | "CANCELED";
 
@@ -28,7 +33,7 @@ export type UploadTaskStatus =
 export type UploadMetadataState = "pending" | "ready" | "timeout";
 
 /** 终态事件类型（管理端全局提示用，spec.md §9.3；unauthorized = 401 整队终止，单次提示） */
-export type UploadTerminalKind = "ready" | "timeout" | "failed" | "unauthorized";
+export type UploadTerminalKind = "ready" | "timeout" | "skipped" | "failed" | "unauthorized";
 
 export interface UploadTask {
   /** 客户端生成的任务 ID（仅前端列表用，与服务端媒资 ID 无关） */
@@ -39,10 +44,12 @@ export interface UploadTask {
   readonly size: number;
   status: UploadTaskStatus;
   loadedBytes: number;
-  /** 0–100（xhr.upload.onprogress 驱动） */
+  /** 0–100（HASHING 为读取进度；UPLOADING 由 xhr.upload.onprogress 驱动） */
   pct: number;
-  /** 成功后的媒资数字 ID（上传响应 `id`） */
+  /** 成功后的媒资数字 ID（上传响应 `id`；重复跳过时为已有媒资 ID） */
   mediaId: string | null;
+  /** 已算出的内容哈希（重试复用，不重复读盘） */
+  contentHash: string | null;
   error: string | null;
   readonly createdAt: number;
   startedAt: number | null;
@@ -51,7 +58,7 @@ export interface UploadTask {
 }
 
 export interface UploadHandle {
-  promise: Promise<{ mediaId: string }>;
+  promise: Promise<DirectUploadResult>;
   abort(): void;
 }
 
@@ -60,11 +67,21 @@ export type UploadExecutor = (
   file: File,
   filename: string,
   onProgress: (loadedBytes: number, pct: number) => void,
+  hash?: string,
 ) => UploadHandle;
+
+/** 上传前内容哈希计算器（缺省：浏览器分块读取算 SHA-256） */
+export type FileHasher = (
+  file: File,
+  onProgress: (loadedBytes: number, pct: number) => void,
+  signal: AbortSignal,
+) => Promise<string>;
 
 export interface UploadManagerDeps {
   /** 上传执行器（缺省：浏览器直传对象存储，lib/presigned-upload.ts） */
   upload?: UploadExecutor;
+  /** 内容哈希计算（缺省：lib/file-hash.ts 分块读取文件） */
+  hashFile?: FileHasher;
   /** 元数据就绪轮询（缺省：复用 pollMetadataReady 按递增间隔查详情，spec.md §2.1 / §9.4） */
   pollMetadata?: (mediaId: string) => Promise<boolean>;
   /** 401 回调（缺省：整页跳 /login；管理端用 Next router 覆盖为 SPA 跳转） */
@@ -72,11 +89,16 @@ export interface UploadManagerDeps {
 }
 
 export function isActiveTask(task: UploadTask): boolean {
-  return task.status === "QUEUED" || task.status === "UPLOADING" || task.status === "METADATA";
+  return (
+    task.status === "QUEUED" ||
+    task.status === "HASHING" ||
+    task.status === "UPLOADING" ||
+    task.status === "METADATA"
+  );
 }
 
 function isTerminal(status: UploadTaskStatus): boolean {
-  return status === "DONE" || status === "FAILED" || status === "CANCELED";
+  return status === "DONE" || status === "SKIPPED" || status === "FAILED" || status === "CANCELED";
 }
 
 function newTaskId(): string {
@@ -87,7 +109,8 @@ function newTaskId(): string {
 function defaultDeps(): Required<UploadManagerDeps> {
   return {
     // 缺省执行器：浏览器直传对象存储（init → PUT → complete），字节不经过管理端（ADR-0005）
-    upload: (file, filename, onProgress) => uploadToStorage(file, filename, onProgress),
+    upload: (file, filename, onProgress, hash) => uploadToStorage(file, filename, onProgress, hash),
+    hashFile: (file, onProgress, signal) => computeFileSha256(file, { onProgress, signal }),
     pollMetadata: (mediaId) =>
       pollMetadataReady(mediaId, {
         fetchDetail: async (id) => {
@@ -114,6 +137,7 @@ export class UploadManager {
   private listeners = new Set<() => void>();
   private terminalListeners = new Set<(task: UploadTask, kind: UploadTerminalKind) => void>();
   private handles = new Map<string, UploadHandle>();
+  private hashControllers = new Map<string, AbortController>();
   /** 401 后暂停自动调度；重新入队 / 重试（新会话）即解锁 */
   private queueLocked = false;
 
@@ -171,6 +195,7 @@ export class UploadManager {
         loadedBytes: 0,
         pct: 0,
         mediaId: null,
+        contentHash: null,
         error: empty ? "文件大小为 0，无法上传" : null,
         createdAt: now,
         startedAt: null,
@@ -197,7 +222,7 @@ export class UploadManager {
     this.pump();
   }
 
-  /** 取消（spec.md §9.2）：仅 QUEUED / UPLOADING；中止 XHR → CANCELED（服务端按中断回滚占位行） */
+  /** 取消（spec.md §9.2）：仅 QUEUED / HASHING / UPLOADING；中止计算 / XHR → CANCELED */
   cancel(id: string): void {
     const task = this.find(id);
     if (!task) return;
@@ -207,12 +232,18 @@ export class UploadManager {
       this.notify();
       return;
     }
-    if (task.status === "UPLOADING") {
+    if (task.status === "HASHING" || task.status === "UPLOADING") {
+      const wasHashing = task.status === "HASHING";
       task.status = "CANCELED";
       task.finishedAt = Date.now();
       this.notify();
+      if (wasHashing) {
+        this.hashControllers.get(id)?.abort();
+        this.hashControllers.delete(id);
+      }
       // 拒绝回调负责清理 handle 并让出槽位（存在「存储已写完、响应未返回」窗口：媒资可能已入库，§9.2）
       this.handles.get(id)?.abort();
+      this.pump();
     }
   }
 
@@ -272,7 +303,9 @@ export class UploadManager {
   private pump(): void {
     if (this.queueLocked) return;
     let active = 0;
-    for (const t of this.tasks) if (t.status === "UPLOADING") active++;
+    for (const t of this.tasks) {
+      if (t.status === "HASHING" || t.status === "UPLOADING") active++;
+    }
     for (const t of this.tasks) {
       if (active >= UPLOAD_CONCURRENCY) break;
       if (t.status === "QUEUED") {
@@ -283,42 +316,106 @@ export class UploadManager {
   }
 
   private start(task: UploadTask): void {
-    task.status = "UPLOADING";
+    task.status = "HASHING";
     task.startedAt = Date.now();
+    task.pct = 0;
+    task.loadedBytes = 0;
+    task.error = null;
+    this.notify();
+    void this.runHashing(task);
+  }
+
+  /** 上传前计算内容哈希（已算过则复用）；完成后进入上传阶段 */
+  private async runHashing(task: UploadTask): Promise<void> {
+    let hash = task.contentHash;
+    if (!hash) {
+      const controller = new AbortController();
+      this.hashControllers.set(task.id, controller);
+      try {
+        hash = await this.deps.hashFile(
+          task.file,
+          (loadedBytes, pct) => {
+            if (task.status !== "HASHING") return;
+            task.loadedBytes = loadedBytes;
+            task.pct = pct;
+            this.notify();
+          },
+          controller.signal,
+        );
+        task.contentHash = hash;
+      } catch {
+        this.hashControllers.delete(task.id);
+        if (task.status !== "HASHING") {
+          this.pump();
+          return;
+        }
+        task.status = "FAILED";
+        task.error = "读取文件失败，请重试";
+        task.finishedAt = Date.now();
+        this.notify();
+        this.emitTerminal(task, "failed");
+        this.pump();
+        return;
+      }
+      this.hashControllers.delete(task.id);
+    }
+    if (task.status !== "HASHING") {
+      this.pump();
+      return;
+    }
+    this.beginUpload(task, hash);
+  }
+
+  private beginUpload(task: UploadTask, hash: string): void {
+    task.status = "UPLOADING";
     task.pct = 0;
     task.loadedBytes = 0;
     task.error = null;
     this.notify();
     let handle: UploadHandle;
     try {
-      handle = this.deps.upload(task.file, task.filename, (loadedBytes, pct) => {
-        if (task.status !== "UPLOADING") return;
-        task.loadedBytes = loadedBytes;
-        task.pct = pct;
-        this.notify();
-      });
+      handle = this.deps.upload(
+        task.file,
+        task.filename,
+        (loadedBytes, pct) => {
+          if (task.status !== "UPLOADING") return;
+          task.loadedBytes = loadedBytes;
+          task.pct = pct;
+          this.notify();
+        },
+        hash,
+      );
     } catch (err) {
       task.status = "FAILED";
       task.error = err instanceof Error ? err.message : String(err);
       task.finishedAt = Date.now();
       this.notify();
       this.emitTerminal(task, "failed");
+      this.pump();
       return;
     }
     this.handles.set(task.id, handle);
     handle.promise.then(
-      (result) => this.onUploadSuccess(task, result.mediaId),
+      (result) => this.onUploadSuccess(task, result),
       (err) => this.onUploadError(task, err),
     );
   }
 
-  private onUploadSuccess(task: UploadTask, mediaId: string): void {
+  private onUploadSuccess(task: UploadTask, result: DirectUploadResult): void {
     this.handles.delete(task.id);
     if (task.status !== "UPLOADING") {
       this.pump(); // 上传期间被取消 / 终止：槽位照常让出
       return;
     }
-    task.mediaId = mediaId;
+    task.mediaId = result.mediaId;
+    if (result.duplicate) {
+      task.status = "SKIPPED";
+      task.finishedAt = Date.now();
+      this.notify();
+      this.emitTerminal(task, "skipped");
+      this.pump();
+      return;
+    }
     task.status = "METADATA";
     task.pct = 100;
     task.loadedBytes = task.size;
@@ -371,6 +468,14 @@ export class UploadManager {
   /** 401（spec.md §9.4）：终止队列——在途请求中止、全部未终结任务置 FAILED（「登录已过期」），跳登录页 */
   private terminateForUnauthorized(trigger: UploadTask): void {
     this.queueLocked = true;
+    for (const controller of this.hashControllers.values()) {
+      try {
+        controller.abort();
+      } catch {
+        // 中止异常忽略
+      }
+    }
+    this.hashControllers.clear();
     for (const handle of this.handles.values()) {
       try {
         handle.abort();

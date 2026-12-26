@@ -117,6 +117,14 @@ export class S3Adapter implements StorageAdapter {
     return Buffer.from(await res.Body!.transformToByteArray());
   }
 
+  async getStream(key: string): Promise<ReadableStream<Uint8Array>> {
+    const res = await this.client.send(
+      new GetObjectCommand({ Bucket: this.cfg.bucket, Key: this.fullKey(key) }),
+    );
+    if (!res.Body) throw new Error(`对象为空：${key}`);
+    return res.Body.transformToWebStream() as ReadableStream<Uint8Array>;
+  }
+
   async stat(key: string): Promise<StatResult | null> {
     try {
       const res = await this.client.send(

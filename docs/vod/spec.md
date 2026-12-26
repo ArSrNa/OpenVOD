@@ -96,9 +96,9 @@ root 下按资产类别分业务分区，互不嵌套；另有内部临时运行
 | 端点 | 方法 | 说明 |
 |---|---|---|
 | `/api/admin/media` | GET | 媒资列表（§1.4 存储视角 + DB 展示名/状态合并）；每条含 `products[]`——按模板分组的转码产物（模板名 / 对象数 / 体积 / 变体），旧布局产物归入 `template_id=""`；另含 `subtitleCount`（该媒资字幕对象数，§7.2）与 `category`（分类引用含路径）/ `description` / `tags`（自定义元数据，§8.3） |
-| `/api/admin/media/upload` | POST | 原视频上传（§1.3）：生成数字 ID（主键冲突即重取）→ 流式写 `original/{id}.{ext}` → `media` 行落库；存储失败回滚 DB 行；**上传完毕后异步自动生成元数据**（2026-09-30 增：与 `/{id}/metadata` 同源，ffprobe → `metadata/{id}/probe.json` + `media.probe` / `duration_ms`）——响应立即返回 `metadata.status="pending"`，探测在响应发送后由后台任务执行（Next `after()`）；**best-effort**：失败只告警（上传仍成功，可手动重跑），管理端以递增间隔轮询详情直至 `probe` 就绪。**2026-10-01 增**：上传入口为独立上传页 + 客户端上传队列（§9）——客户端并发上限 2、取消 = 中止请求（服务端按「存储写入失败」回滚占位行）；端点、协议与并发语义本身不变；**2026-11-17 起管理端不再调用本端点**（保留兼容），改用下列三个直传端点 |
-| `/api/admin/media/upload/init` | POST | 直传第一步（`?filename=…&title=…`）：生成数字媒资 ID + `media` 占位行 → 返回 `{id, title, ext, key, uploadUrl, expiresAt}`；`uploadUrl` 为 `original/{id}.{ext}` 的预签名 PUT（TTL 6h，恒走存储端点，不经 CDN）。占位行在 `complete` 前不出现在列表（列表以 `original/` 对象为准，§1.4） |
-| `/api/admin/media/upload/complete` | POST | 直传第三步（JSON `{id}`）：HEAD 确认对象已写入（缺失 → 409）→ 导出 `metadata/{id}/custom.json` → 响应发送后异步自动生成元数据（同上传端点，`metadata.status="pending"`）；审计 `media.upload` |
+| `/api/admin/media/upload` | POST | 原视频上传（§1.3）：生成数字 ID（主键冲突即重取）→ 流式写 `original/{id}.{ext}` → `media` 行落库；存储失败回滚 DB 行；**上传完毕后异步自动生成元数据**（2026-09-30 增：与 `/{id}/metadata` 同源，ffprobe → `metadata/{id}/probe.json` + `media.probe` / `duration_ms`）——响应立即返回 `metadata.status="pending"`，探测在响应发送后由后台任务执行（Next `after()`）；**best-effort**：失败只告警（上传仍成功，可手动重跑），管理端以递增间隔轮询详情直至 `probe` 就绪。**2026-10-01 增**：上传入口为独立上传页 + 客户端上传队列（§9）——客户端并发上限 2、取消 = 中止请求（服务端按「存储写入失败」回滚占位行）；端点、协议与并发语义本身不变；**2026-11-17 起管理端不再调用本端点**（保留兼容），改用下列三个直传端点；**2026-12-26 增**：无客户端哈希，写完后服务端流式补算并查重，重复返回 `200 {duplicate:true, existing:{id,title,type}}` 并删除本次对象 / 占位行（ADR-0032） |
+| `/api/admin/media/upload/init` | POST | 直传第一步（`?filename=…&title=…&hash=…`）：带内容哈希时先按 `media.content_hash` 查重（需原文件仍存在），命中返回 `200 {duplicate:true, existing:{id,title,type}}`，不建占位行、不签发上传地址、不触发上传事件（ADR-0032）；未命中则生成数字媒资 ID + `media` 占位行（写入哈希）→ 返回 `201 {duplicate:false, id, title, ext, key, uploadUrl, expiresAt}`；`uploadUrl` 为 `original/{id}.{ext}` 的预签名 PUT（TTL 6h，恒走存储端点，不经 CDN）。占位行在 `complete` 前不出现在列表（列表以 `original/` 对象为准，§1.4） |
+| `/api/admin/media/upload/complete` | POST | 直传第三步（JSON `{id}`）：HEAD 确认对象已写入（缺失 → 409）→ 按内容哈希再查重（同一内容并发完成按 `createdAt, id` 保留最早一条；重复则删本次对象与占位行，返回 `200 {duplicate:true, existing:{id,title,type}}`，ADR-0032）→ 导出 `metadata/{id}/custom.json` → 响应发送后异步自动生成元数据（同上传端点，`metadata.status="pending"`）；审计 `media.upload` |
 | `/api/admin/media/upload/abort` | POST | 直传清理（JSON `{id, reason?}`）：取消 / 失败后删残留对象与占位行；`reason` 缺省 / `cancelled` → `media.upload.aborted`，其它原因 → `media.upload.failed`；已产生 `proceed/{id}/` 产物 → 409（此时走 `DELETE /api/admin/media/{id}`）；审计 `media.upload_abort` |
 | `/api/admin/media/{id}` | GET | 详情：存储资产计数 + DB 元数据合并 + `products[]`（每套模板产物的模板名 / 变体 / 对象数 / 体积，模板 ID 可追溯到 `proceed/{id}/{模板id}/`；**2026-11-15 增**每项 `isVisible` / `isDefault`）+ `productSettings`（媒资级展示白名单 / 默认产物，§6.3）+ `custom`（自定义元数据**恒三项**：分类含 `id/name/path` / 描述 / 标签，§8.3）+ `customData`（稀疏投影原文） |
 | `/api/admin/media/{id}` | PATCH | 媒资字段部分更新（`contracts UpdateMediaRequest`）：`title` = 重命名（仅改 `media.title`，绝不改动 original 文件名与媒资 ID）；`description` / `tags` / `category_id` = 自定义元数据设置（§8.2：服务端重算 `custom_data` 投影并导出 `metadata/{id}/custom.json`；**`category_id: null` = 归入默认分类「其他」**）；`uploaded_at` = 自定义上传时间（**2026-09-30 增**，ISO 8601，`null` = 恢复默认：管理端「上传时间」展示与分发端列表排序回退链使用，**不进入**元数据投影 / 分发端下发）；至少一个字段，否则 400。审计 `media.rename` / `media.metadata_update` / `media.uploaded_at_update` |
@@ -211,14 +211,15 @@ root 下按资产类别分业务分区，互不嵌套；另有内部临时运行
     - **删除** = 按模板删除该套产物（`DELETE /media/{id}/products/{templateId}`；确认弹窗给出前缀 / 对象数 / 体积与不可恢复警告；同模板有进行中任务时 409，需等待其结束）；
   - 播放失败的常见排查提示直接展示在弹窗内：分发端 CORS（`DELIVERY_CORS_ORIGINS`）或对象桶 CORS 未放行管理端源站；预览账号未配置时接口 501（dev-workflow §5.3）；
 - `/media/upload`（上传视频，2026-10-01 已实现；§9 权威）：拖拽区（多文件、`video/*`）+ **上传任务列表**（进度条 / 状态 / 媒资 ID / 失败原因；取消 / 重试 / 移除 / 清空已完成）；任务为**客户端队列**——页面切换不中断、并发 2、刷新即中断（有进行中任务时离开给原生确认提示）；右上角全局入口显示「x 个上传任务进行中」并跳转本页；媒资列表页「上传视频」按钮改为跳转本页。
-- `/subtitles`（字幕管理，M4 已实现）：顶部可搜索媒资选择器（选项标注已有字幕条数，默认选中已有字幕的媒资）+ 该媒资的轨道面板（上传 / 预览（带时间轴）/ 编辑字幕 / 编辑 / 替换内容 / 删除，与媒资页抽屉同一组件）；规范见 §7.6。
+- `/subtitles`（字幕管理，M4 已实现）：顶部可搜索媒资选择器（选项标注已有字幕条数，默认选中已有字幕的媒资）+ 该媒资的轨道面板（上传 / 预览（带时间轴）/ 编辑字幕 / 编辑 / 替换内容 / 删除，与媒资页抽屉同一组件）；规范见 §7.6。2026-12-26 起只列视频媒资：音频媒资不提供字幕上传，只用 TTML 歌词（客户端与服务端均只接受 `.ttml`，根元素须为 `<tt>`）。
 - `/templates`（转码模板，ADR-0014 已实现，2026-10-05 增水印关联 §10）：模板列表表格——模板名（默认标记）、描述、模式（转码 / 保持原视频）、加密（AES-128）、格式（M3U8）、**水印（关联的水印模板名 Tag，未关联显示「无」；`keep_original` 恒为「无」——不重编码无法烧录）**、参数摘要（编码器 / 码率或 CRF / 分辨率档位 / 帧率 / preset）、更新时间；操作：新建 / 编辑（弹窗表单，含**水印下拉**（来自 `/api/admin/watermarks`，未上传图片的图片型水印置灰并标「待上传图片」；`keep_original` 时不渲染该字段并在说明里注明不可关联）、分辨率档位多行编辑：固定宽×高、自适应上限约束或**保持原分辨率**（2026-10-05 增，不缩放、仍重编码；是否执行由帧率 / 码率维度判定，§5.4））、删除（确认弹窗注明已发起任务不受影响）；API 见 §2（`/api/admin/templates`）。
 - `/watermarks`（水印管理，2026-10-02 已实现，独立模块，§10 权威）：模板列表表格——预览缩略（图片型经 GET `/{id}/image`；文字型按字体 / 颜色渲染小样）、名称、类型（图片 / 文字 Tag）、参数摘要（锚点 / 偏移 / 透明度 / 混合 / 尺寸或字号）、**被引用数（`referenced_by`，>0 时删除按钮的确认文案给出具体数量与「先解除关联」）**、图片状态（图片型 `missing` 黄标「待上传」）、更新时间；操作：新建 / 编辑（弹窗：类型选择（创建后不可改）+ 公共参数 + 类型专属 + **浏览器侧实时预览**）、上传 / 替换图片、删除。
 - `/users`（播放端用户，ADR-0004 `users` 表 / ADR-0007 账户域）：用户列表表格——用户名（加粗，已封禁标红 Tag）、展示名、状态（可用 / 封禁 Tag）、并发上限（`0` 悬停提示「0 = 不限制」）、进行中会话数、最近登录、注册时间；操作：新建 / 编辑（弹窗表单：用户名创建后为只读，口令仅新建时可填，状态用 Switch，并发上限 0–10000）、重置密码（独立弹窗，双口令确认，提示将吊销全部会话）、吊销会话（有会话时才可点）、封禁 / 启用、删除（确认弹窗区分「级联删除会话」与「封禁后可恢复」）。页面**不提供口令 / 哈希的查看与导出入口**；API 见 §2.1.1。
 - `/keys`（密钥管理，已实现）：密钥列表表格——媒资 ID、展示名、媒资状态、kid（截断 + Tooltip 全量）、算法、MK 版本（非当前版本标「待轮换」）、加密产物对象数、生成时间；顶部条展示当前封装版本与各版本密钥用量；操作：详情（弹窗：kid / IV / mk_ver / 生成时间 / 使用中会话数，并明确标注「明文密钥不展示」）、删除（确认弹窗警告需重转码才能恢复可播）、「轮换 MK」（确认后重封装旧版本，无需重转码）；API 见 §2.1 与 §4.3。**页面不提供任何明文密钥的展示 / 导出入口**。
-- 概览页（`/`，2026-12-19 增状态探测，ADR-0031，§13）：平台概览卡片下方嵌入「状态探测」卡片——顶部「探测设置」超链接 + 开关「开启」+「立即探测」+「刷新」；分发端 / Worker 两张状态卡（当前状态 Tag、延迟、最近探测 / 最近在线（相对时间 + 绝对时间）、近 24 小时可用率、失败原因）与「探测历史」：每次探测一个小方块，仅展示最近200次数据（每行固定 50 格），按 6 小时粒度分 4 行展示最近 24 小时；Worker 非常驻轮询模式显示「仅常驻轮询模式支持探测 Worker」；页面打开期间每 15 秒刷新一次，关闭即停。不设独立页面。
+- 概览页（`/`，2026-12-19 增状态探测，ADR-0031，§13）：平台概览卡片下方嵌入「状态探测」卡片——顶部「探测设置」超链接 + 开关「开启」+「立即探测」+「刷新」；分发端 / Worker 两张状态卡（当前状态 Tag、延迟、最近探测 / 最近在线（相对时间 + 绝对时间）、近 24 小时可用率、失败原因）与「探测历史」：按 6 小时粒度分 4 行展示最近 24 小时，每行固定 50 格，每格取该时段最新一次探测结果（正常绿 / 不可用红），未探测补灰色占位；Worker 非常驻轮询模式显示「仅常驻轮询模式支持探测 Worker」；页面打开期间每 15 秒刷新一次，关闭即停。不设独立页面。
 - `/jobs`（转码任务，M2 已实现，M3 增取消 / 重启，2026-12-19 改时间线展示，详见 [job-timeline-spec.md](./job-timeline-spec.md)）：任务列表表格——任务 ID（纯文本）、媒资（ID + 展示名）、模板名（取任务快照）、状态标签（含取消请求等待中的「取消中」、worker 失联的「中断」；失败悬停显示原因；表头支持按状态筛选）、耗时、创建时间（模板列表头支持按模板筛选，含「—」空模板）、列宽收紧使桌面一屏展示完整（无横向滚动条）；**时间线只在展开行内展示**（不作为表格列），**进行中的任务默认展开**（手动收起后不再被刷新反复拉开）；若没有进行中任务，则默认展开列表第一个任务；所有状态（含已完成 / 失败 / 已取消）都可展开——展开内容依次为详情摘要（完整任务 ID / 模板 / 尝试次数 / 创建、开始、完成时间 / 失败原因）、**时间线**（`react-av-timeline` 的 `TraceWaterfall` 瀑布时间线，每个阶段独占一行垂直铺开，从开始处理算起、不含排队等待，按「探测源信息 / 拉取原片 / 转码中 / 上传封装」展示各阶段耗时（排队中任务时间线为空），进行中阶段由本地时钟每秒实时延展，拉取 / 转码片段显示进度百分比；不同阶段配色不同；上方 slider 调缩放 1x–8x，超出时横向滚动查看任意位置，滚动容器不设 `overflow: hidden`）、阶段流向（各阶段名称、耗时、开始时间、进度与终态）与**下方内联日志**（改用展开行，移除「日志」抽屉；`GET /api/admin/jobs/{id}/logs` 沿用 ADR-0031：优先读对象存储 `logs/{jobId}.json`，旧任务回退数据库列；展开即拉取。进行中 1.5s 增量轮询，终结或收起即停）；**操作列**：取消（立即打断）/ 重启（重新入队）/ 删除（仅终结态），规则见 §5.1；**实时推送（SSE）**——连接即回放全量快照，任务变化由服务端主动推送（客户端零轮询），断线自动重连并展示连接状态；「刷新」= 重建连接（服务端随即回放最新快照），「耗时」与进行中时间线由本地时钟每秒重算（不发请求）；**侧边栏「转码任务」菜单项 Badge**（2026-10-01 用户定）：存在进行中任务（`QUEUED / PROBING / DOWNLOADING / ENCODING / PACKAGING`）时显示数量，与任务页同一 SSE 快照源，无进行中任务不渲染；API 见 §2.1（`/api/admin/jobs`、`/api/admin/jobs/stream`、`/api/admin/jobs/{id}/stop|restart`），执行规则见 §5。
-- 操作（对应 §2.1）：上传视频（**2026-10-01 起改为跳转独立上传页 `/media/upload`（§9），本页不再内联文件选择与上传进度**；上传页负责多文件拖入 → 客户端队列（并发 2、切页不中断）→ 进度与任务状态展示，**上传完毕后异步自动生成元数据**在上传页的任务状态中体现——任务转入「元数据生成中」，按递增间隔轮询详情，就绪 → 完成，超时黄色告警提示可「更多 → 生成元数据」重跑，2026-09-30 增 / 2026-10-01 迁移）、预览（弹窗播放 original 原视频 + 时间轴，支持 Range 拖动）、详情（弹窗展示元数据：probe 摘要结构化展示——容器 / 分辨率 / 帧率 / 编码 / 像素格式 / 色彩空间 / 码率 / 音轨等 + 摘要 JSON 折叠块）、重命名（仅展示名）、删除（确认后硬删除全级联）、设置封面（弹窗双模式：手动上传 / 视频截帧，§2.3）、「更多 → 生成元数据」（ffprobe 探测，§2.1；2026-09-30 起上传完毕后**异步自动生成**，此处用于手动重跑）、「更多 → 转码」（M2 已实现：弹窗**多选**模板（默认勾选默认模板）→ 逐个展示所选模板的模式 / 加密 / 输出格式 → 一次发起入队多条 `transcode_jobs`（每个模板各一条、各落 `proceed/{id}/{模板id}/`），进度跳「转码任务」页查看）；「更多 → 字幕管理」打开**字幕管理抽屉**（M4 已实现：多轨 VTT 列表 / 上传 / 编辑字幕文本（按条目改时间轴与正文）/ 编辑元信息 / 替换文本 / 删除，语言按 BCP-47 归一化；规范见 §7.6）；「更多 → 分类、描述与标签」与详情弹窗的「编辑自定义元数据」打开**自定义元数据弹窗**（分类 TreeSelect 无限层级 + 视频描述 + 标签，§8.5）；「更多 → 修改上传时间」与详情弹窗「上传时间」旁的编辑按钮打开**上传时间弹窗**（`DatePicker showTime`；留空保存 = 恢复默认；2026-09-30 增）。
+- 操作（对应 §2.1）：上传视频（**2026-10-01 起改为跳转独立上传页 `/media/upload`（§9），本页不再内联文件选择与上传进度**；上传页负责多文件拖入 → 客户端队列（并发 2、切页不中断）→ 进度与任务状态展示，**上传完毕后异步自动生成元数据**在上传页的任务状态中体现——任务转入「元数据生成中」，按递增间隔轮询详情，就绪 → 完成，超时黄色告警提示可「更多 → 生成元数据」重跑，2026-09-30 增 / 2026-10-01 迁移）、预览（弹窗播放 original 原视频 + 时间轴，支持 Range 拖动）、详情（弹窗展示元数据：probe 摘要结构化展示——容器 / 分辨率 / 帧率 / 编码 / 像素格式 / 色彩空间 / 码率 / 音轨等 + 摘要 JSON 折叠块）、重命名（仅展示名）、删除（确认后硬删除全级联）、设置封面（弹窗双模式：手动上传 / 视频截帧，§2.3）、「更多 → 生成元数据」（ffprobe 探测，§2.1；2026-09-30 起上传完毕后**异步自动生成**，此处用于手动重跑）、「更多 → 转码」（M2 已实现：弹窗**多选**模板（默认勾选默认模板）→ 逐个展示所选模板的模式 / 加密 / 输出格式 → 一次发起入队多条 `transcode_jobs`（每个模板各一条、各落 `proceed/{id}/{模板id}/`），进度跳「转码任务」页查看）；「更多 → 字幕管理」打开**字幕管理抽屉**（M4 已实现：多轨 VTT 列表 / 上传 / 编辑字幕文本（按条目改时间轴与正文）/ 编辑元信息 / 替换文本 / 删除，语言按 BCP-47 归一化；规范见 §7.6；2026-12-26 起仅视频媒资提供）；「更多 → 分类、描述与标签」与详情弹窗的「编辑分类、描述与标签」打开**分类、描述与标签弹窗**（分类 TreeSelect 无限层级 + 描述 + 标签，§8.5）；「更多 → 自定义元数据」与详情弹窗的「编辑自定义元数据」打开**独立 key-value 自定义元数据弹窗**（音视频通用）；「更多 → 修改上传时间」与详情弹窗「上传时间」旁的编辑按钮打开**上传时间弹窗**（`DatePicker showTime`；留空保存 = 恢复默认；2026-09-30 增）。
+- 批量操作（2026-12-26 增）：媒资列表行首复选框勾选后，顶部出现「批量操作」下拉（批量上传 / 批量修改分类 / 批量修改自定义元数据 / 批量删除）；批量上传弹窗按行列出选中媒资的 ID、名称与上传框，拖入上传框即上传到对应媒资（视频页传封面 / 字幕，音频页传封面 / TTML 歌词）。批量修改分类与批量修改自定义元数据均提供「修改全部」与「单独修改」两种方式：修改全部统一一个分类框 / 一组键值编辑器；单独修改按行列出选中媒资的 ID、名称与对应控件（分类下拉 / 自定义元数据键值编辑器），逐条保存。
 - `/categories`（分类管理，2026-09-24 已实现，独立模块）：**树形表格**（antd `children` 层级，默认展开全部父节点，遵循 §3.0 滚动约定）——分类名（系统默认分类「其他」带「默认」标记）、描述、直属媒资、排序、更新时间；操作：**新建子分类**（行内，预设上级）、**编辑**（弹窗：上级 TreeSelect（自身与子孙禁选，防环路）/ 分类名 / 描述 / 同级排序）、**删除**（Popconfirm 提示：直属媒资将归入默认分类「其他」、媒资不被删除；系统默认分类按钮禁用）；顶部「新建顶级分类」与「刷新」；规范见 §8.1 / §8.5。
 
 ## 4. 密钥管理与视频加密（以 ADR-0006 为决策源）
@@ -567,7 +568,7 @@ t = ⌊(now + ttl) / ttl⌋ · ttl + ttl           # V：过期时刻；不论�
 - 登录 / play **限频**（ADR-0010）；严格模式（key 一次性 nonce、IP / UA 绑定、并发上限的踢下线，ADR-0006 §7 默认关）；
 - 会话吊销的进程内 60s 缓存（当前每请求查库，语义更严格、量级可接受）；
 - ~~SQLite 自托管驱动~~ —— **已实现（2026-10-17，ADR-0011 修订）**：`modernc.org/sqlite` 纯 Go 驱动，单机同卷形态与 admin / worker 共用 `DATABASE_URL`（`file:` 连接串），时间 / 布尔按 Prisma 物理存储对齐；跨机 / 云函数仍必须 MySQL；
-- ~~`custom_data` **公开白名单**~~ —— **已实现（2026-09-24，ADR-0016 / §8.4）**：`custom` 按白名单输出 `category` / `description` / `tags`（管理端写入投影，分发端做类型校验后下发），其余键一律丢弃；`poster_url` 已随仅-S3 决策全量预签名直出；
+- ~~`custom_data` **公开白名单**~~ —— **已实现（2026-09-24，ADR-0016 / §8.4）**：`custom` 按白名单输出 `category` / `description` / `tags` / `custom_metadata`（管理端写入投影，分发端做类型校验后下发），其余键一律丢弃；`poster_url` 已随仅-S3 决策全量预签名直出；
 - **cursor 分页**（ADR-0010 契约）：`GET /v1/media` 当前只支持 `limit`（缺省 50 / 上限 200）、`next_cursor` 恒为 `null`，媒资规模需要时再实现；
 - 字幕链路（M4）**已实现（2026-09-20）**：规范见 §7.5；~~字幕进 CDN 缓存（ADR-0009 原始设想）~~ —— **已实现（2026-11-13，ADR-0009 修订）**：内容版本号（`media_subtitles.content_version`，覆盖文本 +1）+ 共享 token（不绑会话、exp 窗口对齐）→ 共享 URL 跨会话稳定可缓存（`public, max-age`，默认 600s），分片 / 密钥仍逐会话（P0 不动）。
 
@@ -692,11 +693,12 @@ t = ⌊(now + ttl) / ttl⌋ · ttl + ttl           # V：过期时刻；不论�
 - Go 侧新增：`store.SubtitleByID`（读 `storage_key`，限定 `status=READY`）与 `internal/server` 的 `.vtt` handler；
 - Prisma：`media_subtitles` 表已存在（ADR-0009 / ADR-0004）；本功能仅需补 `@@unique([media_id, lang])` 约束（迁移）。
 
-## 8. 媒资分类、描述与标签（自定义元数据，2026-09-24）
+## 8. 媒资分类、描述与标签 / 自定义元数据（2026-09-24，2026-12-26 修订）
 
 > 决策源 ADR-0016（分类模型 / 投影 / 公开白名单）；本节按实现细化，冲突时以本节为准并回写 ADR。
-> 一句话：**分类是独立实体（无限层级树），描述与标签是媒资属性，三者一起构成 v1 的「自定义元数据」**——
+> 一句话：**分类是独立实体（无限层级树），描述与标签是媒资属性，三者一起构成「分类、描述与标签」**——
 > 写入 `media.custom_data` 的**稀疏投影** + 导出 `metadata/{id}/custom.json`，并由分发端按**公开白名单**下发。
+> **2026-12-26 修订**：管理端的「自定义元数据」独立为任意 key-value（音视频通用），不再指分类 / 描述 / 标签；与三项互不混用，存储于 `custom_data.custom_metadata`，支持单条与批量编辑。
 
 ### 8.1 数据模型与分类树规则
 
@@ -720,10 +722,10 @@ t = ⌊(now + ttl) / ttl⌋ · ttl + ttl           # V：过期时刻；不论�
 - 分类：`GET/POST /api/admin/categories`、`PATCH/DELETE /api/admin/categories/{id}`（端点与错误码明细见 §2.1）；
   - 写操作审计 `category.create` / `category.update` / `category.delete`（`category.update` 的 detail 含 `refreshed_media`）；
   - `GET` 的 `media_count` 为**直属**媒资数（未设置分类的历史媒资计入默认分类「其他」）；`descendant_media_count` 为**含子孙**媒资数（**保留字段**：当前管理端不展示，仅 API 返回）；条目含 `is_system`（前端据此禁用删除）；
-- 媒资字段：`PATCH /api/admin/media/{id}`（`contracts UpdateMediaRequest`）支持 `title`（重命名）/ `description` / `tags` / `category_id` 任意组合，字段缺省 = 不修改；
-  - `description: null` = 清空；`tags: null` 或 `[]` = 清空；`category_id: null` = **归入默认分类「其他」**（显式给 id 时该分类必须存在，否则 404）；至少一个字段，否则 400；
-  - 校验失败 400（zod 首条 issue 带字段路径）；媒资未入库 404；审计 `media.rename`（title）与 `media.metadata_update`（其余三项，detail 含 `custom_object_written`）；
-- 读取：`GET /api/admin/media`（列表）与 `GET /api/admin/media/{id}`（详情）都附分类引用（含路径）/ 描述 / 标签；详情另有 `custom`（**恒三项**，`null` / `null` / `[]` 表示空，便于表单回填）与 `customData`（稀疏投影原文）。
+- 媒资字段：`PATCH /api/admin/media/{id}`（`contracts UpdateMediaRequest`）支持 `title`（重命名）/ `description` / `tags` / `category_id` / `custom_metadata` 任意组合，字段缺省 = 不修改；
+  - `description: null` = 清空；`tags: null` 或 `[]` = 清空；`category_id: null` = **归入默认分类「其他」**（显式给 id 时该分类必须存在，否则 404）；`custom_metadata` 整体替换（`null` / `{}` = 清空独立自定义元数据）；至少一个字段，否则 400；
+  - 校验失败 400（zod 首条 issue 带字段路径）；媒资未入库 404；审计 `media.rename`（title）与 `media.metadata_update`（其余字段，detail 含 `custom_object_written`）；
+- 读取：`GET /api/admin/media`（列表）与 `GET /api/admin/media/{id}`（详情）都附分类引用（含路径）/ 描述 / 标签；详情另有 `custom`（**恒三项**，`null` / `null` / `[]` 表示空，便于表单回填）、`customMetadata`（独立 key-value，对象）与 `customData`（稀疏投影原文）。
 
 ### 8.3 自定义元数据投影（`custom_data` 与 `custom.json`）
 
@@ -738,6 +740,7 @@ t = ⌊(now + ttl) / ttl⌋ · ttl + ttl           # V：过期时刻；不论�
   ```
 
 - **写入**：**上传**新媒资即写入默认分类「其他」的投影（新媒资不留空），此后每次保存分类 / 描述 / 标签时由管理端重算（`mergeCustomData`）→ 落 `media.custom_data` → 导出 `metadata/{id}/custom.json`（同内容、2 空格缩进、幂等覆盖）；
+  - 独立自定义元数据存放于 `custom_data.custom_metadata`（key → value 对象）；写入 / 清空该项时不影响三项投影，重算三项投影时也原样保留 `custom_metadata`；
   - 投影**保留白名单之外的扩展键**（历史 / 手工写入的键不被一次保存抹掉）；
   - 导出物是**投影副本**：写失败只告警并在响应中标记（`customDataWritten=false`），**不回滚 DB**（DB 为准，下次保存补齐）；
   - `custom_data.category` 的 `name` / `path` 是**快照**（分发端零 join 输出的前提）；
@@ -751,13 +754,14 @@ t = ⌊(now + ttl) / ttl⌋ · ttl + ttl           # V：过期时刻；不论�
 
 ### 8.4 分发端下发（公开白名单）
 
-- `GET /v1/media`（列表）与 `GET /v1/media/{id}`（详情）的 `custom` = 白名单对象 `{ category?, description?, tags? }`（**缺省键不出现**；无内容时 `{}`）：
+- `GET /v1/media`（列表）与 `GET /v1/media/{id}`（详情）的 `custom` = 白名单对象 `{ category?, description?, tags?, custom_metadata? }`（**缺省键不出现**；无内容时 `{}`）：
   - `category`：仅保留 `id` / `name` / `path` 三个非空字符串（`id` 或 `path` 缺失则整项丢弃）；
   - `description`：仅保留非空字符串（trim 后为空则丢弃）；
   - `tags`：字符串数组（逐项 trim、去重、上限 20；结果为空则丢弃）；
+  - `custom_metadata`：独立自定义元数据字符串键值对（键 trim、空键 / 非字符串值 / 超长项丢弃，按排序截断上限 50，键 ≤64 / 值 ≤512；结果为空则丢弃）；
   - **白名单之外的键一律丢弃**（如内部备注 / 运维字段），避免把内部字段暴露给播放端；
 - 解析容错：列为 `NULL` / 空串 / 非法 JSON / 非对象 → `{}`，**播放链路不因元数据脏数据中断**；
-- 实现：`apps/delivery/internal/server/custom.go`（键名与 `@openvod/shared MEDIA_CUSTOM_KEYS` 手工对齐），单测 `custom_test.go` 覆盖白名单裁剪与类型容错；
+- 实现：`apps/delivery/internal/server/custom.go`（键名与 `@openvod/shared MEDIA_CUSTOM_KEYS` / `MEDIA_CUSTOM_METADATA_KEY` 手工对齐），单测 `custom_test.go` 覆盖白名单裁剪与类型容错；
 - 分发端**不查 `media_categories`**（受限 DB 账号无需该表授权，ADR-0011）：分类信息完全来自投影快照。
 
 ### 8.5 管理端页面
@@ -767,9 +771,11 @@ t = ⌊(now + ttl) / ttl⌋ · ttl + ttl           # V：过期时刻；不论�
   - 编辑弹窗：上级分类（TreeSelect，含「顶级分类」项；**自身与子孙禁选**，服务端仍会二次校验环路）/ 分类名（≤64）/ 描述（≤191）/ 同级排序（0–10000）；
 - **`/media`（媒资页）**：
   - 列表新增「分类 / 标签」列（分类完整路径或「未分类」Tag；标签最多 2 个 + 「+N」悬停全量）与**独立的「描述」列**（**视频描述**，即 `media.description` —— 与「分类管理」页里分类的描述 `media_categories.description` 是两回事，空显示「—」，超长省略号 + 悬停全文）；
-  - 「更多 → 分类、描述与标签」与详情弹窗「编辑自定义元数据」打开**同一弹窗**：分类 TreeSelect（无限层级、可搜索，**留空 = 归入默认分类「其他」**，占位提示同义）/ **视频描述**（TextArea，191 上限，带计数）/ 标签（`Select mode="tags"`，回车或逗号分隔，客户端校验单标签 ≤32 字符，服务端去重）；
+  - 「更多 → 分类、描述与标签」与详情弹窗「编辑分类、描述与标签」打开**同一弹窗**：分类 TreeSelect（无限层级、可搜索，**留空 = 归入默认分类「其他」**，占位提示同义）/ **描述**（TextArea，191 上限，带计数）/ 标签（`Select mode="tags"`，回车或逗号分隔，客户端校验单标签 ≤32 字符，服务端去重）；
+  - 「更多 → 自定义元数据」与详情弹窗「编辑自定义元数据」打开**独立 key-value 编辑弹窗**（音视频通用，最多 50 项、键 ≤64 字符且不重复、值 ≤512 字符），与分类 / 描述 / 标签互不影响；
+  - 批量操作收敛为列表顶栏「批量操作」下拉：批量上传、批量修改分类、批量修改自定义元数据、批量删除；批量修改分类与批量修改自定义元数据均提供「修改全部」（统一设置一次应用到全部所选媒资）与「单独修改」（像批量上传一样按行列出 ID / 名称 / 对应控件，逐行设置）两种方式；修改全部自定义元数据时默认合并（同名键覆盖、其余保留），可勾选覆盖已有内容整体替换；
   - 保存成功提示；`metadata/{id}/custom.json` 导出失败时给出**黄色告警**（元数据已保存，不影响播放端下发）；
-  - 详情弹窗「自定义元数据」区块：分类路径 Tag / 描述 / 标签，附投影 JSON 折叠块（标注分发端按白名单下发）。
+  - 详情弹窗「分类、描述与标签」区块：分类路径 Tag / 描述 / 标签；「自定义元数据」区块独立展示 key-value 列表（未设置为空，不展示分类/描述/标签）。
 
 ### 8.6 契约与生成物
 
@@ -784,6 +790,7 @@ t = ⌊(now + ttl) / ttl⌋ · ttl + ttl           # V：过期时刻；不论�
 > 决策（用户 2026-10-01 定）：上传从媒资列表的内联按钮升级为**独立页面「上传视频」**（`/media/upload`）；
 > 上传任务由**管理端浏览器侧的客户端队列**承载（**无 DB 迁移、无服务端任务表**）。
 > **2026-11-17 修订**：队列不变，传输改为**浏览器直传对象存储**（ADR-0005 上传路径）——新增 `upload/init` / `upload/complete` / `upload/abort` 三个端点（§2.1），旧流式端点保留兼容；`docs/vod/api.md` 同步更新。
+> **2026-12-26 修订**：新增 `media.content_hash`（原始文件 SHA-256）与上传前查重（ADR-0032）——浏览器端分块算哈希后随 `upload/init` 提交，重复内容直接跳过（`SKIPPED`）；存量媒资用 `bun apps/admin/scripts/backfill-media-hash.ts` 回填。
 
 ### 9.1 页面与入口
 
@@ -795,59 +802,62 @@ t = ⌊(now + ttl) / ttl⌋ · ttl + ttl           # V：过期时刻；不论�
 
 ### 9.2 任务模型与状态机
 
-- **任务 = 一个文件**；字段：`id`（客户端生成）、`file`（`File`，仅内存）、`filename`、`size`、`status`、`loadedBytes` / `pct`（0–100）、`mediaId`（成功后的媒资数字 ID）、`error`（失败原因）、`createdAt` / `startedAt` / `finishedAt`、`metadata`（`pending | ready | timeout`）；
+- **任务 = 一个文件**；字段：`id`（客户端生成）、`file`（`File`，仅内存）、`filename`、`size`、`status`、`loadedBytes` / `pct`（0–100；`HASHING` 为读取进度，`UPLOADING` 由 XHR 驱动）、`mediaId`（成功后的媒资数字 ID；跳过时为已有媒资 ID）、`contentHash`（已算哈希，重试复用）、`error`（失败原因）、`createdAt` / `startedAt` / `finishedAt`、`metadata`（`pending | ready | timeout`）；
 - 状态机（单向流转；取消 / 重试是仅有的回边；**「开始上传」把全部待上传任务批量转入排队**，2026-10-01 用户定）：
 
 | 状态 | 含义 | 允许操作 |
 |---|---|---|
 | `PENDING` | 已加入列表，尚未开始上传（等待「开始上传」） | 移除 |
 | `QUEUED` | 已点击「开始上传」，等待并发槽位 | 取消 |
+| `HASHING` | 上传前读取文件计算内容哈希并查重（`pct` 为读取进度） | 取消 |
 | `UPLOADING` | XHR 上传中（`pct` 由 `xhr.upload.onprogress` 驱动） | 取消 |
 | `METADATA` | 上传成功（`mediaId` 已生成），元数据异步生成中 | —（上传已结束，不可取消） |
 | `DONE` | 任务成功（`metadata=ready`） | 移除、复制媒资 ID、去媒资列表 |
-| `FAILED` | 上传失败（网络 / HTTP 错误 / 存储失败 / 登录过期） | 重试、移除 |
-| `CANCELED` | 用户取消（中止 XHR） | 重试、移除 |
+| `SKIPPED` | 内容相同媒资已存在，跳过本次上传（`mediaId` 为已有媒资 ID） | 移除、查看已有媒资 |
+| `FAILED` | 上传失败（读取文件 / 网络 / HTTP 错误 / 存储失败 / 登录过期） | 重试、移除 |
+| `CANCELED` | 用户取消（中止哈希 / XHR） | 重试、移除 |
 
 - `DONE` 且 `metadata=timeout`（轮询序列耗尽）：展示黄色告警「元数据仍在生成或已失败，可在媒资页「更多 → 生成元数据」手动重跑」（语义同 §2.1 现有实现）；
-- **取消** = `xhr.abort()`（中止预签名 PUT）→ `CANCELED`，并向 `upload/abort` 发一次清理请求（`reason=cancelled`）丢弃占位行与残留对象；失败路径带错误信息（触发 `media.upload.failed`）；`complete` 已响应的任务不再清理（此时媒资已成立，删除走媒资页）。故取消后提示「若该文件已上传完成，媒资仍会出现在列表」（列表页每次挂载重新拉取，无需额外机制）；
-- **重试**：仅 `FAILED / CANCELED` 可重试 → 重新入队（重新 init + 新 PUT、`pct` 归零、清 `error`），复用同一 `File` 对象（不重新读盘）；
-- **移除**：仅终态可移除；「清空已完成」批量移除 `DONE / FAILED / CANCELED`；
+- **取消** = 中止哈希或 `xhr.abort()`（中止预签名 PUT）→ `CANCELED`，并向 `upload/abort` 发一次清理请求（`reason=cancelled`）丢弃占位行与残留对象；失败路径带错误信息（触发 `media.upload.failed`）；`complete` 已响应的任务不再清理（此时媒资已成立，删除走媒资页）。故取消后提示「若该文件已上传完成，媒资仍会出现在列表」（列表页每次挂载重新拉取，无需额外机制）；
+- **重试**：仅 `FAILED / CANCELED` 可重试 → 重新入队（复用同一 `File` 与已算出的哈希；未算出哈希时重新计算；重新 init + 新 PUT、`pct` 归零、清 `error`）；
+- **移除**：仅终态可移除；「清空已完成」批量移除 `DONE / SKIPPED / FAILED / CANCELED`；
 - **不做跨刷新 / 跨标签页持久化**（v1）：状态仅存内存单例；刷新 / 关闭页面即中断（未完成的直传留下占位行，不出现在列表）；见 open-questions #20。
 
 ### 9.3 页面交互
 
 - **拖拽区**（antd `Upload.Dragger`，`multiple`、`accept="video/*"`、`showUploadList={false}`）：
   - `beforeUpload` 一律 `return false`（关闭 antd 默认 POST），把本次选择 / 拖入的**全部文件**逐个加入任务列表（`PENDING`，**不立即上传**——2026-10-01 用户定：先入列，点「开始上传」再统一上传）；
-  - 一次拖入 N 个文件 = N 条任务；同一文件重复拖入允许（各自新建媒资，服务端不做去重）；
+  - 一次拖入 N 个文件 = N 条任务；同一文件重复拖入允许（各自入列），开始上传时按内容哈希查重，已有同内容媒资的任务直接跳过（`SKIPPED`，ADR-0032）；
   - 入队前预检：`size = 0` 的任务直接判 `FAILED`（不发起请求）；非视频文件仅靠浏览器 `accept` 过滤提示，服务端仍按扩展名 `sanitizeExt` 校验（400 → 任务 `FAILED`）；
 - **任务列表**（antd `Table`，一行一任务，遵循 §3.0 滚动约定）：
-  - 列：文件名（省略号 + 悬停全名）/ 大小（复用 `formatSize` 语义）/ 状态 Tag / **进度**（antd `Progress`：`UPLOADING` 显示百分比；`METADATA` 显示 `active` 动画 + 「元数据生成中」；终态不显示）/ 媒资 ID（成功后展示，可一键复制）/ 耗时 / 失败原因；
-  - 操作：移除（待上传 / 终态）/ 取消（排队中、上传中）/ 重试（失败、已取消）/ 「去媒资列表」（成功）；批量：「**开始上传**」（主按钮：把全部待上传任务转入排队执行，2026-10-01 用户定）、「重试全部失败」、「清空已完成」；
+  - 列：文件名（省略号 + 悬停全名）/ 大小（复用 `formatSize` 语义）/ 状态 Tag / **进度**（antd `Progress`：`HASHING` 显示「检查重复」百分比；`UPLOADING` 显示百分比；`METADATA` 显示 `active` 动画 + 「元数据生成中」；终态不显示）/ 媒资 ID（成功后展示，可一键复制；跳过时为已有媒资 ID）/ 耗时 / 失败原因；
+  - 操作：移除（待上传 / 终态）/ 取消（排队中、检查重复、上传中）/ 重试（失败、已取消）/ 「去媒资列表」（成功；跳过态为「查看已有媒资」）；批量：「**开始上传**」（主按钮：把全部待上传任务转入排队执行，2026-10-01 用户定）、「重试全部失败」、「清空已完成」；
   - 实时更新由队列 `notify` 驱动（客户端订阅，无需轮询 / SSE，与 `/jobs` 的 SSE 链路无关）；
-- 终态提示：转 `DONE(ready)` → `message.success`（文件名 + 媒资 ID）；转 `DONE(timeout)` → `message.warning`；转 `FAILED` → `message.error`（原因）；
+- 终态提示：转 `DONE(ready)` → `message.success`（文件名 + 媒资 ID）；转 `DONE(timeout)` → `message.warning`；转 `SKIPPED` → `message.info`（文件已存在 + 已有媒资 ID）；转 `FAILED` → `message.error`（原因）；
 - **离开确认**：存在进行中任务时注册 `beforeunload`（浏览器原生确认框），任务全部终止 / 清空后解除。
 
 ### 9.4 客户端队列实现（复用与落位）
 
-- 队列为**模块级单例**：`apps/admin/src/lib/upload-manager.ts`（纯 TS、不依赖 React，依赖注入以便单测）——`enqueue(files)`（仅入列，不发起请求）/ `startAll()`（待上传批量转入排队并按并发执行）/ `cancel(id)` / `retry(id)` / `remove(id)` / `clearFinished()` / `subscribe(listener)` / `getSnapshot()` / `activeCount()`；
+- 队列为**模块级单例**：`apps/admin/src/lib/upload-manager.ts`（纯 TS、不依赖 React，依赖注入以便单测）——`enqueue(files)`（仅入列，不发起请求）/ `startAll()`（待上传批量转入排队并按并发执行）/ `cancel(id)` / `retry(id)` / `remove(id)` / `clearFinished()` / `subscribe(listener)` / `getSnapshot()` / `activeCount()`；哈希计算 `hashFile` 同样依赖注入（缺省 `lib/file-hash.ts` 分块读取文件算 SHA-256）；
 - React 绑定用 `useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot)`：快照必须**不可变替换**（变更时整体换新引用）并提供稳定的 `getServerSnapshot`（SSR 首帧空列表），避免无限重渲染；页面卸载只移除订阅者，**不中止 XHR**——这是「切换页面不影响上传」的实现前提；
-- **并发上限 2**（前端常量 `UPLOAD_CONCURRENCY = 2`，非服务端配置）：超出排队，任务结束后自动接续下一个；动机：单请求流式上传独占出口带宽，且服务端每请求在 `after()` 内跑一次 ffprobe，2 路是吞吐与资源的折中；
+- **并发上限 2**（前端常量 `UPLOAD_CONCURRENCY = 2`，非服务端配置）：`HASHING` / `UPLOADING` 占槽位，超出排队，任务结束后自动接续下一个；动机：单请求流式上传独占出口带宽，且服务端每请求在 `after()` 内跑一次 ffprobe，2 路是吞吐与资源的折中；
 - **两段式执行（2026-10-01 用户定）**：入队只加列表（`PENDING`）不占并发槽位；「开始上传」把全部 `PENDING` 批量转入 `QUEUED`，**并发槽位只消费 `QUEUED`**——重试与运行批次接续都不会拉起未开始（`PENDING`）的任务；
-- 上传实现为 `lib/presigned-upload.ts`：`upload/init` → XHR `PUT` 预签名 URL（`xhr.send(file)`、`upload.onprogress`）→ `upload/complete`；错误分类与队列调度沿用 `lib/xhr-upload.ts` 的 `UploadCanceledError` / `UploadUnauthorizedError`（`abort()` 同时中止 PUT 与清理占位）；
-- **元数据阶段**复用 `lib/metadata-poll.ts` 的 `pollMetadataReady`（依赖注入不变）：任务成功后置 `METADATA` → 轮询详情 → `probe` 就绪置 `DONE(metadata=ready)`；序列耗尽置 `DONE(metadata=timeout)`；
+- 上传实现为 `lib/presigned-upload.ts`：先由队列算好哈希 → `upload/init?hash=…`（重复返回 `duplicate` 直接跳过，不发 PUT）→ XHR `PUT` 预签名 URL（`xhr.send(file)`、`upload.onprogress`）→ `upload/complete`（服务端兜底查重，重复同样返回 `duplicate`）→ 错误分类与队列调度沿用 `lib/xhr-upload.ts` 的 `UploadCanceledError` / `UploadUnauthorizedError`（`abort()` 同时中止 PUT 与清理占位）；
+- **元数据阶段**复用 `lib/metadata-poll.ts` 的 `pollMetadataReady`（依赖注入不变）：任务成功后置 `METADATA` → 轮询详情 → `probe` 就绪置 `DONE(metadata=ready)`；序列耗尽置 `DONE(metadata=timeout)`；`SKIPPED` 不进入元数据阶段；
 - 认证与错误：401 → 跳 `/login` 并终止队列（进行中任务置 `FAILED`，原因「登录已过期」），不再继续接续排队任务。
 
 ### 9.5 边界与非目标
 
 - **v1 非目标**：断点续传 / multipart 分片直传（ADR-0005 上传路径演进）、上传任务跨刷新 / 跨标签页持久化、服务端上传任务表与查询 API（open-questions #20）、暂停 / 恢复、上传限速；
-- 直传端点见 §2.1；**无 DB 迁移、无 Go 侧改动**；
+- 直传端点见 §2.1；**无 Go 侧改动**；DB 仅新增 `media.content_hash` 列与索引（ADR-0032，MySQL 迁移 + SQLite `db push`）；
+- 查重为内容字节级（SHA-256，不区分视频 / 音频与扩展名）；存量媒资用 `bun apps/admin/scripts/backfill-media-hash.ts`（`media:hash`，`--force` 重算）补齐哈希，脚本只报告重复组、不自动删除已有重复媒资；
 - 单文件受 S3 单次 PUT 上限约束（5GB）；存储桶需允许管理端源站的 `PUT` 跨域请求，否则浏览器直接报错无法上传；
 - 上传任务与转码任务（`/jobs`，DB + SSE）是两条独立链路，不复用其模型。
 
 ### 9.6 验收与测试
 
-- 单测（`apps/admin/test/upload-manager.test.ts`，`bun test`；上传器与轮询以依赖注入替身注入，不真实发请求）：入队不自动开始（暂存 `PENDING`）、「开始上传」批量执行与并发上限（第 3 个排队，前者结束自动开始）、运行中新入队不被拉起、进度换算、取消（中止 + `CANCELED`）、失败重试（新请求且不拉动待上传）、移除（待上传 / 终态）/ 清空已完成、`METADATA` → `DONE(ready)` / 超时 → `DONE(timeout)`、401 → 队列终止（待上传不受影响）；
-- 手工验收：① 拖入 3 个视频 → 全部「待上传」；点击「开始上传」→ 2 个并发上传 + 1 个排队，进度实时刷新；② 上传中切到 `/media`、`/jobs`、`/`，回到上传页进度连续未中断，侧边栏「视频上传」菜单项 Badge 显示进行中数量；③ 上传中刷新页面 → 任务清空（出现原生离开确认，若已确认）；④ 成功任务显示媒资 ID，`/media` 列表可见该媒资并最终出现 probe 元数据；⑤ 取消 / 失败 / 重试 / 清空路径与 §9.2 状态表一致。
+- 单测（`apps/admin/test/upload-manager.test.ts`，`bun test`；上传器、哈希计算与轮询以依赖注入替身注入，不真实发请求）：入队不自动开始（暂存 `PENDING`）、「开始上传」批量执行与并发上限（第 3 个排队，前者结束自动开始）、运行中新入队不被拉起、检查重复阶段进度 / 失败 / 取消、重复内容 `SKIPPED`（记录已有媒资 ID、不轮询元数据）、进度换算、取消（中止 + `CANCELED`）、失败重试（新请求、复用哈希且不拉动待上传）、移除（待上传 / 终态）/ 清空已完成、`METADATA` → `DONE(ready)` / 超时 → `DONE(timeout)`、401 → 队列终止（待上传不受影响）；`apps/admin/test/sha256.test.ts` 覆盖增量 SHA-256 向量与任意切块；`apps/admin/test/media-hash.test.ts` 覆盖存储流式哈希与参数校验；
+- 手工验收：① 拖入 3 个视频 → 全部「待上传」；点击「开始上传」→ 先「检查重复」再 2 个并发上传 + 1 个排队，进度实时刷新；② 上传中切到 `/media`、`/jobs`、`/`，回到上传页进度连续未中断，侧边栏「上传」菜单项 Badge 显示进行中数量；③ 上传中刷新页面 → 任务清空（出现原生离开确认，若已确认）；④ 成功任务显示媒资 ID，`/media` 列表可见该媒资并最终出现 probe 元数据；⑤ 再次上传同一文件 → 任务显示「已跳过」与已有媒资 ID，不产生新媒资；⑥ 取消 / 失败 / 重试 / 清空路径与 §9.2 状态表一致。
 
 ## 10. 水印（图片 / 文字，转码烧录，2026-10-02）
 
@@ -1239,7 +1249,7 @@ t = ⌊(now + ttl) / ttl⌋ · ttl + ttl           # V：过期时刻；不论�
 - 分发端：管理端服务端 `fetch {playback_base_url}/healthz`（超时 5 秒），HTTP 200 且 JSON `{status:"ok", app:"delivery"}` 判正常，记录延迟（ms）；错误码 `not_configured` / `timeout` / `unreachable` / `http_error` / `invalid_response`。只判断进程可达，不代表播放链路 / 数据库 / 存储全部正常。
 - Worker：仅 `transcode_executor=worker` 且 `worker_mode=resident` 时支持。常驻 Worker 在开关开启时独立定时器每 15 秒覆盖写 `status/heartbeat/worker.json`（`{last_seen, mode:"resident"}`）；管理端读取心跳，超过 45 秒未更新判离线，从未收到标为未知。`http` / `invoked` 模式不探测（会拉起按需实例消耗资源）；`admin` 本机转码模式无独立 Worker。
 - 探测样本按 UTC 小时分桶写入 `status/probe/{delivery|worker}/{YYYY-MM-DDTHH}.json`（JSON 数组，单小时上限 2000 条）；管理端单进程串行追加，只保留最近 24 小时的数据（查询窗口 1–24 小时，默认 24 小时），应用每小时清理超过 24 小时的小时对象。
-- 概览页探测历史放在对应的分发端 / Worker 状态卡内：卡片在 lg 及以上按左右两列 grid 排布（左 = 服务状态信息，右 = 探测历史；窄屏上下堆叠）；历史固定展示最近 24 小时，按 6 小时粒度分 4 行（左侧时间轴标注每行起始时间），行内最新在前、单行展示该时段的探测记录，只取最近 200 次（每行固定 50 格，不足补灰色占位）；每次探测一个小方块（统一大小，正常绿色 / 不可用红色，悬停显示时间、结果、延迟 / 失败原因），未探测的格子用灰色占位；下方有正常 / 不可用 / 未探测图例；文案显示「仅展示最近200次数据」。
+- 概览页探测历史放在对应的分发端 / Worker 状态卡内：卡片在 lg 及以上按左右两列 grid 排布（左 = 服务状态信息，右 = 探测历史；窄屏上下堆叠）；历史固定展示最近 24 小时，按 6 小时粒度分 4 行（左侧时间轴标注每行起始时间），每行固定 50 格、行内最新在前，每格按时间槽取该时段最新一次探测结果（同一时间槽多次探测只显示最新一次，不再按最近 200 条截断）；小方块统一大小（正常绿色 / 不可用红色，悬停显示时间、结果、延迟 / 失败原因），未探测的格子用灰色占位；下方有正常 / 不可用 / 未探测图例。
 - 状态探测卡片文案不展示存储位置、对象格式、心跳文件、探测循环等技术细节；只显示状态、延迟、时间、可用率、探测历史与「仅常驻轮询模式支持探测 Worker」。
 
 ### 13.2 代码与测试落点

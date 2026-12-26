@@ -38,7 +38,8 @@ export function SubtitleTracksPage() {
         | { items?: MediaOption[]; error?: { message?: string } }
         | null;
       if (!res.ok) throw new Error(body?.error?.message ?? `请求失败（HTTP ${res.status}）`);
-      const list = body?.items ?? [];
+      // 音频媒资只管理 TTML 歌词，不再提供字幕管理（ADR-0024 修订）
+      const list = (body?.items ?? []).filter((m) => (m.mediaType ?? "VIDEO") !== "AUDIO");
       setItems(list);
       // 默认选中「已有字幕」的第一个媒资；没有则选最新媒资
       setSelected((prev) => {
@@ -81,7 +82,7 @@ export function SubtitleTracksPage() {
             }))}
           />
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            一个媒资可挂多条字幕，按语言区分
+            视频媒资的字幕按语言区分；音频媒资请使用 TTML 歌词
           </Typography.Text>
         </Space>
       }

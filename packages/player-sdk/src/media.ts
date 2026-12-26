@@ -13,17 +13,24 @@ export type AuthedRequestFn = (
   opts: Omit<JsonRequestOptions, "token" | "retry">,
 ) => Promise<unknown>;
 
-/** custom 公开白名单（spec.md §8.4）：分发端只下发 category / description / tags 三个键 */
+/** custom 公开白名单（spec.md §8.4）：分发端只下发 category / description / tags / custom_metadata 四个键 */
 export interface CustomMetadata {
   category?: { id: string; name: string; path: string };
   description?: string;
   tags?: string[];
+  /** 独立自定义元数据（key → value；音视频通用） */
+  custom_metadata?: Record<string, string>;
 }
+
+const CUSTOM_METADATA_MAX_ENTRIES = 50;
+const CUSTOM_METADATA_KEY_MAX = 64;
+const CUSTOM_METADATA_VALUE_MAX = 512;
 
 /**
  * custom 公开白名单的防御性解析（spec §7）：
  * - `category` 需 `id` 与 `path` 均为非空字符串，否则丢弃；
  * - `description` trim 后非空才保留；`tags` 丢弃空项、按首现去重；
+ * - `custom_metadata` 仅保留非空键的字符串键值对（键 trim、去重，最多 50 项、键 ≤64 / 值 ≤512）；
  * - 输入为 null / 非对象 / 脏结构 → 返回 `{}`，**解析失败不阻断播放**（容错口径同 spec.md §8.4）。
  */
 export function parseCustomMetadata(custom: unknown): CustomMetadata {
@@ -50,6 +57,20 @@ export function parseCustomMetadata(custom: unknown): CustomMetadata {
       if (value && !tags.includes(value)) tags.push(value);
     }
     if (tags.length) out.tags = tags;
+  }
+  const metadata = raw.custom_metadata;
+  if (metadata && typeof metadata === "object" && !Array.isArray(metadata)) {
+    const fields: Record<string, string> = {};
+    for (const [rawKey, rawValue] of Object.entries(metadata as Record<string, unknown>)) {
+      if (typeof rawValue !== "string") continue;
+      const key = rawKey.trim();
+      if (!key || key.length > CUSTOM_METADATA_KEY_MAX) continue;
+      if (rawValue.length > CUSTOM_METADATA_VALUE_MAX) continue;
+      if (Object.prototype.hasOwnProperty.call(fields, key)) continue;
+      fields[key] = rawValue;
+      if (Object.keys(fields).length >= CUSTOM_METADATA_MAX_ENTRIES) break;
+    }
+    if (Object.keys(fields).length) out.custom_metadata = fields;
   }
   return out;
 }

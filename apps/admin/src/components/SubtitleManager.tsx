@@ -483,12 +483,19 @@ export function SubtitleTracksPanel({
   return (
     <>
       <Space style={{ marginBottom: 12 }} wrap>
-        <Button type="primary" icon={<CloudUploadOutlined />} onClick={() => setUploadOpen(true)}>
-          上传字幕
-        </Button>
+        {mediaType === "VIDEO" ? (
+          <Button type="primary" icon={<CloudUploadOutlined />} onClick={() => setUploadOpen(true)}>
+            上传字幕
+          </Button>
+        ) : null}
         <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void load()}>
           刷新
         </Button>
+        {mediaType === "AUDIO" ? (
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            音频媒资只使用 TTML 歌词
+          </Typography.Text>
+        ) : null}
       </Space>
 
       <div ref={tableRef}>
@@ -503,7 +510,7 @@ export function SubtitleTracksPanel({
           locale={{
             emptyText: (
               <Typography.Text type="secondary">
-                暂无字幕（点击「上传字幕」添加）
+                {mediaType === "AUDIO" ? "暂无字幕" : "暂无字幕（点击「上传字幕」添加）"}
               </Typography.Text>
             ),
           }}
@@ -606,7 +613,7 @@ export function SubtitleTracksPanel({
             <Switch />
           </Form.Item>
           <Upload.Dragger
-            accept=".vtt,.srt,text/vtt"
+            accept=".vtt,.srt,.lrc,text/vtt"
             multiple={false}
             maxCount={1}
             showUploadList={false}
@@ -619,10 +626,10 @@ export function SubtitleTracksPanel({
               <FontSizeOutlined />
             </p>
             <p className="ant-upload-text">
-              {uploadFile ? `已选择：${uploadFile.name}` : "点击或拖拽 .vtt / .srt 字幕文件到此区域"}
+              {uploadFile ? `已选择：${uploadFile.name}` : "点击或拖拽 .vtt / .srt / .lrc 字幕文件到此区域"}
             </p>
             <p className="ant-upload-hint">
-              支持 WebVTT（.vtt）与 SubRip（.srt，自动转为 VTT 存储）；服务端校验 UTF-8 /
+              支持 WebVTT（.vtt）、SubRip（.srt）与 LRC（.lrc，均自动转为 VTT 存储）；服务端校验 UTF-8 /
               时间轴（只校验不重排），上限 5 MiB
             </p>
           </Upload.Dragger>

@@ -39,7 +39,15 @@ import {
   type CategoryLookup,
   type CategoryNode,
 } from "./category-tree";
-import { mergeCustomData, parseMediaTags, serializeCustomData } from "./custom-metadata";
+import {
+  CustomMetadataError,
+  mergeCustomData,
+  normalizeMediaCustomMetadata,
+  parseMediaCustomMetadata,
+  parseMediaTags,
+  serializeCustomData,
+  withMediaCustomMetadata,
+} from "./custom-metadata";
 import { getDb } from "@openvod/db";
 import { ACTIVE_JOB_STATUSES } from "@openvod/contracts";
 import { deleteJobLog } from "@openvod/transcode-runner";
@@ -49,11 +57,12 @@ import type {
   MediaProductSettingsDTO,
 } from "@openvod/contracts";
 import type { z } from "@openvod/contracts";
-import type { StorageObject } from "@openvod/storage";
+import type { StorageAdapter, StorageObject } from "@openvod/storage";
 import { NextResponse } from "next/server";
 import { getStorage } from "./storage";
 import { getSettingsSnapshot } from "./settings";
 import { apiError } from "./api";
+import { hashStorageObject, normalizeContentHash } from "./media-hash";
 
 const db = getDb<any>();
 
@@ -164,11 +173,93 @@ export interface UploadResult {
   size: number;
 }
 
+export interface DuplicateMediaInfo {
+  id: string;
+  title: string;
+  type: MediaType;
+}
+
+/** 按内容哈希找已有媒资（必须 original 对象仍在，忽略未完成上传的占位行 / 缺失对象的残行） */
+async function findDuplicateByHash(
+  storage: StorageAdapter,
+  hash: string,
+  excludeId?: string,
+): Promise<DuplicateMediaInfo | null> {
+  const rows: Array<{
+    id: string;
+    title: string;
+    mediaType: string;
+    sourceKey: string | null;
+    createdAt: Date;
+  }> = await db.media
+    .findMany({
+      where: { contentHash: hash, ...(excludeId ? { id: { not: excludeId } } : {}) },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      select: { id: true, title: true, mediaType: true, sourceKey: true, createdAt: true },
+      take: 20,
+    })
+    .catch(() => []);
+  for (const row of rows) {
+    if (!row.sourceKey) continue;
+    const exists = await storage.stat(row.sourceKey).catch(() => null);
+    if (exists) {
+      return {
+        id: row.id,
+        title: row.title,
+        type: row.mediaType === "AUDIO" ? "AUDIO" : "VIDEO",
+      };
+    }
+  }
+  return null;
+}
+
+/** 同一内容并发完成时按（createdAt, id）先后保留最早一条，后来者让位并被清理 */
+async function findEarlierDuplicateByHash(
+  storage: StorageAdapter,
+  hash: string,
+  id: string,
+  createdAt: Date,
+): Promise<DuplicateMediaInfo | null> {
+  const rows: Array<{
+    id: string;
+    title: string;
+    mediaType: string;
+    sourceKey: string | null;
+    createdAt: Date;
+  }> = await db.media
+    .findMany({
+      where: { contentHash: hash, id: { not: id } },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      select: { id: true, title: true, mediaType: true, sourceKey: true, createdAt: true },
+      take: 20,
+    })
+    .catch(() => []);
+  for (const row of rows) {
+    const earlier =
+      row.createdAt.getTime() < createdAt.getTime() ||
+      (row.createdAt.getTime() === createdAt.getTime() && row.id < id);
+    if (!earlier || !row.sourceKey) continue;
+    const exists = await storage.stat(row.sourceKey).catch(() => null);
+    if (exists) {
+      return {
+        id: row.id,
+        title: row.title,
+        type: row.mediaType === "AUDIO" ? "AUDIO" : "VIDEO",
+      };
+    }
+  }
+  return null;
+}
+
+export type UploadOriginalResult =
+  | ({ duplicate: false } & UploadResult)
+  | { duplicate: true; existing: DuplicateMediaInfo };
+
 export async function uploadOriginal(input: {
   filename: string;
   title?: string | null;
   body: ReadableStream;
-}): Promise<UploadResult> {
+}): Promise<UploadOriginalResult> {
   const ext = sanitizeExt(input.filename);
   if (!ext) {
     throw new MediaError("bad_request", `无法从文件名识别扩展名：${input.filename}`, 400);
@@ -216,6 +307,28 @@ export async function uploadOriginal(input: {
       await db.media.delete({ where: { id } }).catch(() => {}); // 回滚占位行
       throw new MediaError("internal", `对象存储写入失败：${(e as Error).message}`, 500);
     }
+    // 旧流式端点无客户端哈希：写完对象后流式补算；重复内容同样跳过并与原记录对齐
+    let contentHash: string;
+    try {
+      contentHash = await hashStorageObject(storage, key);
+    } catch (e) {
+      await storage.delete(key).catch(() => {});
+      await db.media.delete({ where: { id } }).catch(() => {});
+      throw new MediaError("internal", `文件校验失败：${(e as Error).message}`, 500);
+    }
+    const duplicate = await findDuplicateByHash(storage, contentHash, id);
+    if (duplicate) {
+      await storage.delete(key).catch(() => {});
+      await db.media.delete({ where: { id } }).catch(() => {});
+      return { duplicate: true, existing: duplicate };
+    }
+    try {
+      await db.media.update({ where: { id }, data: { contentHash } });
+    } catch (e) {
+      await storage.delete(key).catch(() => {});
+      await db.media.delete({ where: { id } }).catch(() => {});
+      throw new MediaError("internal", `数据库写入失败：${(e as Error).message}`, 500);
+    }
     // 投影导出（`metadata/{id}/custom.json`）：best-effort，失败只告警（spec.md §8.3）
     try {
       await storage.put(STORAGE_KEYS.metadataCustom(id), serializeCustomData(customData), "application/json");
@@ -223,7 +336,7 @@ export async function uploadOriginal(input: {
       console.warn(`[media] custom.json 导出失败（${id}）：${(e as Error).message}`);
     }
     const stat = await storage.stat(key);
-    return { id, title: displayName, type: mediaType, ext, key, size: stat?.size ?? 0 };
+    return { duplicate: false, id, title: displayName, type: mediaType, ext, key, size: stat?.size ?? 0 };
   }
   throw new MediaError("internal", "媒资 ID 冲突重试次数过多，请重试", 500);
 }
@@ -235,29 +348,45 @@ export async function uploadOriginal(input: {
 /** 预签名 PUT 有效期（秒）：覆盖单个大文件的上传耗时；过期由前端重新发起（新任务） */
 export const UPLOAD_PRESIGN_TTL_SEC = 6 * 60 * 60;
 
-export interface BeginUploadResult {
-  id: string;
-  title: string;
-  type: MediaType;
-  ext: string;
-  /** original 相对键（不含全局 root 前缀） */
-  key: string;
-  /** 预签名 PUT URL（上传预签名恒走存储端点，不经 CDN，ADR-0005） */
-  uploadUrl: string;
-  /** URL 过期时刻（ISO 8601） */
-  expiresAt: string;
-}
+export type BeginUploadResult =
+  | {
+      duplicate: false;
+      id: string;
+      title: string;
+      type: MediaType;
+      ext: string;
+      /** original 相对键（不含全局 root 前缀） */
+      key: string;
+      /** 预签名 PUT URL（上传预签名恒走存储端点，不经 CDN，ADR-0005） */
+      uploadUrl: string;
+      /** URL 过期时刻（ISO 8601） */
+      expiresAt: string;
+    }
+  | { duplicate: true; existing: DuplicateMediaInfo };
 
-/** 开启直传：生成媒资 ID（主键冲突即重取，spec.md §1.3）→ 占位行 → 预签名 PUT URL */
+/** 开启直传：按内容哈希查重（重复直接跳过）→ 生成媒资 ID → 占位行 → 预签名 PUT URL */
 export async function beginUpload(input: {
   filename: string;
   title?: string | null;
+  hash?: string | null;
 }): Promise<BeginUploadResult> {
   const ext = sanitizeExt(input.filename);
   if (!ext) {
     throw new MediaError("bad_request", `无法从文件名识别扩展名：${input.filename}`, 400);
   }
+  const rawHash = (input.hash ?? "").trim();
+  let contentHash: string | null = null;
+  if (rawHash) {
+    contentHash = normalizeContentHash(rawHash);
+    if (!contentHash) {
+      throw new MediaError("bad_request", "hash 参数非法（需 64 位十六进制 SHA-256）", 400);
+    }
+  }
   const storage = await getStorage();
+  if (contentHash) {
+    const duplicate = await findDuplicateByHash(storage, contentHash);
+    if (duplicate) return { duplicate: true, existing: duplicate };
+  }
   // ADR-0015：媒资 ID 位数从 system_settings 解析（DB > env MEDIA_ID_LENGTH > 默认 8）
   const idLen = (await getSettingsSnapshot()).admin.mediaIdLength;
   const title = (input.title ?? "").trim() || input.filename.replace(/\.[^.]+$/, "").trim();
@@ -282,6 +411,7 @@ export async function beginUpload(input: {
           status: "UPLOADED",
           mediaType,
           sourceKey: key,
+          contentHash,
           categoryId: defaultCategory?.id ?? null,
           customData,
         },
@@ -293,6 +423,7 @@ export async function beginUpload(input: {
     try {
       const uploadUrl = await storage.presignPut(key, UPLOAD_PRESIGN_TTL_SEC);
       return {
+        duplicate: false,
         id,
         title: displayName,
         type: mediaType,
@@ -309,13 +440,33 @@ export async function beginUpload(input: {
   throw new MediaError("internal", "媒资 ID 冲突重试次数过多，请重试", 500);
 }
 
-/** 完成直传：确认对象已写入（HEAD）→ 导出 custom.json（best-effort，spec.md §8.3） */
-export async function completeUpload(id: string): Promise<UploadResult> {
+export type UploadCompleteResult =
+  | { duplicate: true; existing: DuplicateMediaInfo }
+  | {
+      duplicate: false;
+      id: string;
+      title: string;
+      type: MediaType;
+      ext: string;
+      key: string;
+      size: number;
+    };
+
+/** 完成直传：确认对象已写入（HEAD）→ 按内容哈希查重（重复则清掉本次占位）→ 导出 custom.json */
+export async function completeUpload(id: string): Promise<UploadCompleteResult> {
   assertMediaId(id);
   const row = await db.media
     .findUnique({
       where: { id },
-      select: { id: true, title: true, mediaType: true, sourceKey: true, customData: true },
+      select: {
+        id: true,
+        title: true,
+        mediaType: true,
+        sourceKey: true,
+        customData: true,
+        contentHash: true,
+        createdAt: true,
+      },
     })
     .catch(() => null);
   if (!row?.sourceKey) {
@@ -327,6 +478,27 @@ export async function completeUpload(id: string): Promise<UploadResult> {
   if (!stat) {
     throw new MediaError("bad_request", "文件未上传完成，请重试", 409);
   }
+  let contentHash = row.contentHash;
+  if (!contentHash) {
+    try {
+      contentHash = await hashStorageObject(storage, row.sourceKey);
+    } catch (e) {
+      throw new MediaError("internal", `文件校验失败：${(e as Error).message}`, 500);
+    }
+  }
+  const duplicate = await findEarlierDuplicateByHash(storage, contentHash, id, row.createdAt);
+  if (duplicate) {
+    await storage.delete(row.sourceKey).catch(() => {});
+    await db.media.delete({ where: { id } }).catch(() => {});
+    return { duplicate: true, existing: duplicate };
+  }
+  if (!row.contentHash) {
+    try {
+      await db.media.update({ where: { id }, data: { contentHash } });
+    } catch (e) {
+      throw new MediaError("internal", `数据库写入失败：${(e as Error).message}`, 500);
+    }
+  }
   try {
     await storage.put(
       STORAGE_KEYS.metadataCustom(id),
@@ -337,6 +509,7 @@ export async function completeUpload(id: string): Promise<UploadResult> {
     console.warn(`[media] custom.json 导出失败（${id}）：${(e as Error).message}`);
   }
   return {
+    duplicate: false,
     id,
     title: row.title,
     type: (row.mediaType === "AUDIO" ? "AUDIO" : "VIDEO") as MediaType,
@@ -498,6 +671,8 @@ export interface MediaRow {
   description: string | null;
   /** 业务标签（spec.md §8） */
   tags: string[];
+  /** 独立自定义元数据（key → value；音视频通用） */
+  customMetadata: Record<string, string>;
   ext: string;
   key: string;
   size: number;
@@ -524,6 +699,7 @@ export async function listMedia(): Promise<{ total: number; items: MediaRow[] }>
     categoryId: string | null;
     description: string | null;
     tags: unknown;
+    customData: unknown;
     uploadedAt: Date | null;
   };
   // DB 查询失败时降级为纯存储视角（title/status 置 null），保证列表可用
@@ -538,6 +714,7 @@ export async function listMedia(): Promise<{ total: number; items: MediaRow[] }>
         categoryId: true,
         description: true,
         tags: true,
+        customData: true,
         uploadedAt: true,
       },
     })
@@ -586,6 +763,7 @@ export async function listMedia(): Promise<{ total: number; items: MediaRow[] }>
       category: pickCategoryRef(categoryLookups[mediaType], row?.categoryId ?? null),
       description: row?.description ?? null,
       tags: parseMediaTags(row?.tags),
+      customMetadata: parseMediaCustomMetadata(row?.customData),
       ext: m[2].toLowerCase(),
       key: o.key,
       size: o.size,
@@ -643,9 +821,11 @@ export interface MediaDetail {
   updatedAt: string | null;
   /** ffprobe 系统元数据（转码流水线写入，未实现时为 null） */
   probe: unknown;
-  /** 自定义元数据（**恒三项**：分类 / 描述 / 标签，空值 null / null / []，便于表单回填；spec.md §8.3） */
+  /** 分类 / 描述 / 标签（恒三项，空值 null / null / []，便于表单回填；spec.md §8.3） */
   custom: z.infer<typeof MediaCustomMetadataDTO>;
-  /** 自定义元数据投影原文（**稀疏** JSON；= metadata/{id}/custom.json 的内容） */
+  /** 独立自定义元数据（key → value；音视频通用） */
+  customMetadata: Record<string, string>;
+  /** custom_data 投影原文（**稀疏** JSON；= metadata/{id}/custom.json 的内容） */
   customData: unknown;
   durationMs: number | null;
   posterKey: string | null;
@@ -705,6 +885,7 @@ export async function getMediaDetail(id: string): Promise<MediaDetail> {
       description: row?.description ?? null,
       tags: parseMediaTags(row?.tags),
     },
+    customMetadata: parseMediaCustomMetadata(row?.customData),
     customData: row?.customData ?? null,
     durationMs: row?.durationMs ?? null,
     posterKey: row?.posterKey ?? null,
@@ -843,12 +1024,18 @@ export interface UpdateMediaMetadataInput {
   tags?: string[] | null;
   /** 缺省 = 不修改；null = 移出分类（分类必须存在，否则 404） */
   categoryId?: string | null;
+  /** 独立自定义元数据（key → value）；缺省 = 不修改；null / {} = 清空 */
+  customMetadata?: Record<string, string> | null;
+  /** 缺省 / false = 整体替换 customMetadata；true = 合并（批量编辑用） */
+  customMetadataMerge?: boolean;
 }
 
 export interface UpdateMediaMetadataResult {
   id: string;
-  /** 管理端读取形态（恒三项） */
+  /** 管理端读取形态（分类 / 描述 / 标签，恒三项） */
   custom: z.infer<typeof MediaCustomMetadataDTO>;
+  /** 独立自定义元数据（key → value） */
+  customMetadata: Record<string, string>;
   /** custom_data 投影（稀疏 JSON；= metadata/{id}/custom.json 的内容） */
   customData: Record<string, unknown>;
   customObjectKey: string;
@@ -857,9 +1044,9 @@ export interface UpdateMediaMetadataResult {
 }
 
 /**
- * 更新媒资自定义元数据（分类 / 描述 / 标签任一或多项，spec.md §8.2）：
+ * 更新媒资元数据（分类 / 描述 / 标签 / 独立自定义 key-value，spec.md §8.2）：
  * 1. 读取当前行 → 分类引用（写入严格校验存在性）；
- * 2. 重算 custom_data 投影（保留白名单外扩展键）；
+ * 2. 重算 custom_data 投影（保留白名单外扩展键）并写入/合并独立自定义元数据；
  * 3. 落库（description / tags / category_id / custom_data 同写）；
  * 4. 导出 `metadata/{id}/custom.json`（best-effort：失败不回滚 DB，下一次保存补齐）。
  */
@@ -890,7 +1077,24 @@ export async function updateMediaMetadata(
   const tags = normalizeMediaTags(
     input.tags !== undefined ? (input.tags ?? []) : parseMediaTags(row.tags),
   );
-  const customData = mergeCustomData(row.customData, { category, description, tags });
+  let customData = mergeCustomData(row.customData, { category, description, tags });
+  if (input.customMetadata !== undefined) {
+    try {
+      const normalized = normalizeMediaCustomMetadata(input.customMetadata);
+      const nextMeta = input.customMetadataMerge
+        ? normalizeMediaCustomMetadata({
+            ...parseMediaCustomMetadata(row.customData),
+            ...normalized,
+          })
+        : normalized;
+      customData = withMediaCustomMetadata(customData, nextMeta);
+    } catch (e) {
+      if (e instanceof CustomMetadataError) {
+        throw new MediaError("bad_request", e.message, 400);
+      }
+      throw e;
+    }
+  }
 
   try {
     await db.media.update({
@@ -919,7 +1123,14 @@ export async function updateMediaMetadata(
     // 导出物是投影的副本：DB 为准，失败只告警（spec.md §8.3）
     console.warn(`[media] custom.json 导出失败（${customObjectKey}）：${(e as Error).message}`);
   }
-  return { id, custom: { category, description, tags }, customData, customObjectKey, customObjectWritten };
+  return {
+    id,
+    custom: { category, description, tags },
+    customMetadata: parseMediaCustomMetadata(customData),
+    customData,
+    customObjectKey,
+    customObjectWritten,
+  };
 }
 
 /**

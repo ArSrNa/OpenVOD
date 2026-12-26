@@ -360,6 +360,7 @@ export interface PlayerSdkStorage {
 - `probe` 音频字段：`audio_codec` / `audio_profile` / `sample_rate` / `channels` / `channel_layout`（视频字段可空，反之亦然）——供音频专区、元数据展示使用；
 - `parseCustomMetadata(custom)`：`custom` 公开白名单（spec.md §8.4）的防御性解析，**收敛 apps/player `parseCustom` 语义**：
   - `category` 需 `id` 与 `path` 均为非空字符串，否则丢弃；`description` trim 后非空才保留；`tags` 丢弃空项、按首现去重；
+  - `custom_metadata` 仅保留字符串键值对（键 trim、空键 / 非字符串值 / 超长项丢弃，首现去重，上限 50，键 ≤64 / 值 ≤512，空对象不输出）；
   - 输入为 `null` / 非对象 / 脏结构 → 返回 `{}`，**解析失败不阻断播放**（容错口径同 §8.4）；
 - `poster_url` 为存储签名直出（`s3_presign` 下有效期 = `ManifestTTL`，默认 4h）——SDK 不缓存推断；长列表页图片过期后需重新拉取（文档提示）；
 - **分发策略**（ADR-0022）：策略受限账号的列表可能为空甚至恒空（`mode=none` → `200` 空页），详情 / play 越界 → `404 not_found`；两者都是正常业务结果，SDK 不报错、不重试、不做客户端过滤。
@@ -468,7 +469,7 @@ export type PlayerSdkEvent =
 | T12 | `session_limit` / `not_playable` | 错误映射与 hint；`force_new` 语境文案正确 |
 | T13 | `setCredential` 切换 | 清 token / 会话；旧句柄 `disposed`；事件 `auth:changed{switched}` |
 | T14 | `attachPlayback` | 零请求；无凭据时 refresh / switchTemplate 抛 `sdk_no_credential` |
-| T15 | `parseCustomMetadata` | 脏数据容错（缺 id / 空 description / 重复 tags / 非对象） |
+| T15 | `parseCustomMetadata` | 脏数据容错（缺 id / 空 description / 重复 tags / 非对象 / custom_metadata 非字符串或超长） |
 | T16 | 错误码覆盖 | `describeError` 覆盖契约 `ErrorCode` 全表（与 `@openvod/shared ERROR_CODES` 逐字一致，dev 依赖断言） |
 | T17 | 超时 / 网络失败 | `DeliveryError{code:"internal", status:0}`；GET 按 `retries` 重试 |
 | T18 | storage 注入 | 写 / 读 / 清除；切换身份清旧值；脏数据丢弃并重登 |

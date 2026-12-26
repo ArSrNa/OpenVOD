@@ -191,7 +191,7 @@
   并导出 `metadata/{id}/custom.json`；投影保留白名单之外的扩展键（不被一次元数据保存抹掉）；
 - 分类**改名 / 移动**会同步刷新受影响媒资的投影（`path` 快照不漂移）；删除分类会清空这些媒资投影中的分类；
 - **下发白名单**：分发端 `GET /v1/media` 与 `GET /v1/media/{id}` 的 `custom` 只输出
-  `category` / `description` / `tags` 三个键（ADR-0004「公开白名单输出」在此收口；其余键不下发）。
+  `category` / `description` / `tags` / `custom_metadata` 四个键（ADR-0004「公开白名单输出」在此收口；其余键不下发）。
 
 **实现状态（2026-09-24，分类 / 描述 / 标签竖切）**
 

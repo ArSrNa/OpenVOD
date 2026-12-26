@@ -318,8 +318,9 @@ export function mediaDefaultCategory(kind: "VIDEO" | "AUDIO") {
 
 /**
  * 自定义元数据公开白名单键（ADR-0004「按公开白名单输出」，spec.md §8.4）：
- * media.custom_data 里其余键可存，但**不下发**给播放端。
- * Go 侧 `apps/delivery/internal/server/custom.go` 手工对齐这三个键。
+ * media.custom_data 里其余键可存，但**不下发**给播放端。独立自定义元数据见
+ * MEDIA_CUSTOM_METADATA_KEY，同属公开白名单第四键。
+ * Go 侧 `apps/delivery/internal/server/custom.go` 手工对齐这些键。
  */
 export const MEDIA_CUSTOM_KEYS = {
   category: "category",

@@ -14,7 +14,7 @@ export interface MediaListItem {
   media_type: "VIDEO" | "AUDIO";
   poster_url: string | null;
   duration_ms: number | null;
-  /** 自定义元数据公开白名单（spec.md §8.4）；展示前用 `parseCustomMetadata` 收敛 */
+  /** 自定义元数据公开白名单（category / description / tags / custom_metadata，spec.md §8.4）；展示前用 `parseCustomMetadata` 收敛 */
   custom: Record<string, unknown> | null;
 }
 

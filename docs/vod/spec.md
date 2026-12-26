@@ -568,7 +568,7 @@ t = ⌊(now + ttl) / ttl⌋ · ttl + ttl           # V：过期时刻；不论�
 - 登录 / play **限频**（ADR-0010）；严格模式（key 一次性 nonce、IP / UA 绑定、并发上限的踢下线，ADR-0006 §7 默认关）；
 - 会话吊销的进程内 60s 缓存（当前每请求查库，语义更严格、量级可接受）；
 - ~~SQLite 自托管驱动~~ —— **已实现（2026-10-17，ADR-0011 修订）**：`modernc.org/sqlite` 纯 Go 驱动，单机同卷形态与 admin / worker 共用 `DATABASE_URL`（`file:` 连接串），时间 / 布尔按 Prisma 物理存储对齐；跨机 / 云函数仍必须 MySQL；
-- ~~`custom_data` **公开白名单**~~ —— **已实现（2026-09-24，ADR-0016 / §8.4）**：`custom` 按白名单输出 `category` / `description` / `tags`（管理端写入投影，分发端做类型校验后下发），其余键一律丢弃；`poster_url` 已随仅-S3 决策全量预签名直出；
+- ~~`custom_data` **公开白名单**~~ —— **已实现（2026-09-24，ADR-0016 / §8.4）**：`custom` 按白名单输出 `category` / `description` / `tags` / `custom_metadata`（管理端写入投影，分发端做类型校验后下发），其余键一律丢弃；`poster_url` 已随仅-S3 决策全量预签名直出；
 - **cursor 分页**（ADR-0010 契约）：`GET /v1/media` 当前只支持 `limit`（缺省 50 / 上限 200）、`next_cursor` 恒为 `null`，媒资规模需要时再实现；
 - 字幕链路（M4）**已实现（2026-09-20）**：规范见 §7.5；~~字幕进 CDN 缓存（ADR-0009 原始设想）~~ —— **已实现（2026-11-13，ADR-0009 修订）**：内容版本号（`media_subtitles.content_version`，覆盖文本 +1）+ 共享 token（不绑会话、exp 窗口对齐）→ 共享 URL 跨会话稳定可缓存（`public, max-age`，默认 600s），分片 / 密钥仍逐会话（P0 不动）。
 
@@ -754,13 +754,14 @@ t = ⌊(now + ttl) / ttl⌋ · ttl + ttl           # V：过期时刻；不论�
 
 ### 8.4 分发端下发（公开白名单）
 
-- `GET /v1/media`（列表）与 `GET /v1/media/{id}`（详情）的 `custom` = 白名单对象 `{ category?, description?, tags? }`（**缺省键不出现**；无内容时 `{}`）：
+- `GET /v1/media`（列表）与 `GET /v1/media/{id}`（详情）的 `custom` = 白名单对象 `{ category?, description?, tags?, custom_metadata? }`（**缺省键不出现**；无内容时 `{}`）：
   - `category`：仅保留 `id` / `name` / `path` 三个非空字符串（`id` 或 `path` 缺失则整项丢弃）；
   - `description`：仅保留非空字符串（trim 后为空则丢弃）；
   - `tags`：字符串数组（逐项 trim、去重、上限 20；结果为空则丢弃）；
+  - `custom_metadata`：独立自定义元数据字符串键值对（键 trim、空键 / 非字符串值 / 超长项丢弃，按排序截断上限 50，键 ≤64 / 值 ≤512；结果为空则丢弃）；
   - **白名单之外的键一律丢弃**（如内部备注 / 运维字段），避免把内部字段暴露给播放端；
 - 解析容错：列为 `NULL` / 空串 / 非法 JSON / 非对象 → `{}`，**播放链路不因元数据脏数据中断**；
-- 实现：`apps/delivery/internal/server/custom.go`（键名与 `@openvod/shared MEDIA_CUSTOM_KEYS` 手工对齐），单测 `custom_test.go` 覆盖白名单裁剪与类型容错；
+- 实现：`apps/delivery/internal/server/custom.go`（键名与 `@openvod/shared MEDIA_CUSTOM_KEYS` / `MEDIA_CUSTOM_METADATA_KEY` 手工对齐），单测 `custom_test.go` 覆盖白名单裁剪与类型容错；
 - 分发端**不查 `media_categories`**（受限 DB 账号无需该表授权，ADR-0011）：分类信息完全来自投影快照。
 
 ### 8.5 管理端页面

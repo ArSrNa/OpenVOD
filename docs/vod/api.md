@@ -513,17 +513,18 @@ JWT 为 ES256（P-256）compact JWS，header `{alg,typ,kid}`，claims `{iss,sub,
 
 #### 🆕 `custom`：自定义元数据公开白名单（spec.md §8.4 / ADR-0016）
 
-来源：管理端写入的 `media.custom_data` 投影（分类 / 描述 / 标签）。分发端**只下发白名单内的三个键**，
-其余键（含内部扩展字段与独立自定义元数据 `custom_metadata`）一律丢弃；值为空则**该键不出现**；整体恒为对象（无内容为 `{}`，不是 `null`）。
+来源：管理端写入的 `media.custom_data`（分类 / 描述 / 标签投影 + 独立自定义元数据 `custom_metadata`）。分发端**只下发白名单内的四个键**，
+其余键（含内部扩展字段）一律丢弃；值为空则**该键不出现**；整体恒为对象（无内容为 `{}`，不是 `null`）。
 
 | 键 | 类型 | 规则 |
 |---|---|---|
 | `category` | `{id, name, path}` | 三字段均 trim；**`id` 或 `path` 为空则整键丢弃**；`path` 为祖先路径快照（如 `电影 / 科幻`）；未设置分类时即默认分类「其他」 |
 | `description` | `string` | trim 后非空才下发 |
 | `tags` | `string[]` | 逐项 trim、丢弃空串、按首现顺序去重、上限 20 |
+| `custom_metadata` | `Record<string,string>` | 独立自定义元数据（音视频通用）；键 trim、空键 / 非字符串值 / 超长项丢弃，按排序截断上限 50，键 ≤64 / 值 ≤512；空对象不下发 |
 
 解析容错：列为 `NULL` / 空串 / 非法 JSON / 非对象 → `{}`，**播放链路不因元数据脏数据中断**。
-实现：`apps/delivery/internal/server/custom.go`（键名与 `@openvod/shared MEDIA_CUSTOM_KEYS` 手工对齐，单测 `custom_test.go`）。
+实现：`apps/delivery/internal/server/custom.go`（键名与 `@openvod/shared MEDIA_CUSTOM_KEYS` / `MEDIA_CUSTOM_METADATA_KEY` 手工对齐，单测 `custom_test.go`）。
 
 ### 2.2 播放会话：`POST /v1/media/{id}/play`
 

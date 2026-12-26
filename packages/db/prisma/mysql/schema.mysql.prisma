@@ -223,6 +223,8 @@ model Media {
   /// 媒资类型（ADR-0023）；默认 VIDEO 保证既有数据与上传行为不变
   mediaType   MediaType   @default(VIDEO) @map("media_type")
   sourceKey   String?     @map("source_key")
+  /// 原始文件内容 SHA-256（小写 hex；重复上传按它跳过，2026-12-26）
+  contentHash String?     @map("content_hash")
   /// ffprobe 系统元数据（ADR-0008）
   probe       Json?
   /// 自定义元数据投影（分类 / 描述 / 标签；分发端按公开白名单输出，spec.md §8 / ADR-0004）
@@ -258,6 +260,7 @@ model Media {
   @@index([status])
   @@index([categoryId])
   @@index([mediaType])
+  @@index([contentHash])
   @@map("media")
 }
 

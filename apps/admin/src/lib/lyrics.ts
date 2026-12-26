@@ -13,6 +13,7 @@ import { getDb } from "@openvod/db";
 import { NextResponse } from "next/server";
 import { apiError } from "./envelope";
 import { getStorage } from "./storage";
+import { TtmlError, validateTtmlText } from "./ttml";
 
 const db = (): any => getDb<any>();
 
@@ -78,11 +79,12 @@ async function toDto(row: LyricsRow) {
 }
 
 function validateTtml(text: string): string {
-  const t = text.replace(/^\uFEFF/, "").trim();
-  if (!t.startsWith("<") || !/<\/?(tt|body|p|span|div)\b/i.test(t)) {
-    throw new LyricsError("bad_request", "歌词文件不是合法的 TTML（应以 <tt> 等标签开头）", 400);
+  try {
+    return validateTtmlText(text);
+  } catch (e) {
+    if (e instanceof TtmlError) throw new LyricsError("bad_request", e.message, 400);
+    throw e;
   }
-  return t;
 }
 
 async function mediaExists(mediaId: string): Promise<boolean> {

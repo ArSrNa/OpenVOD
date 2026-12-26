@@ -226,6 +226,14 @@ describe("createSubtitle", () => {
     expect(deleted).toHaveLength(1);
     expect(objects.size).toBe(0);
   });
+
+  it("音频媒资不接受字幕上传 → 400，且不写对象不落库（音频只用 TTML 歌词）", async () => {
+    const { deps, rows, objects } = makeDeps({ isAudioMedia: async () => true });
+    const err = await expectSubtitleError(createSubtitle("00000042", createInput(), deps), 400);
+    expect(err.message).toContain("TTML");
+    expect(rows).toHaveLength(0);
+    expect(objects.size).toBe(0);
+  });
 });
 
 // ---- 更新 ----

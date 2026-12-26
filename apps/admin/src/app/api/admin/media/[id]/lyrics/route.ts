@@ -25,6 +25,10 @@ export async function POST(req: NextRequest, ctx: Ctx): Promise<NextResponse> {
   try {
     const { id } = await ctx.params;
     const params = req.nextUrl.searchParams;
+    const filename = (params.get("filename") ?? "").trim();
+    if (filename && !filename.toLowerCase().endsWith(".ttml")) {
+      return apiError("bad_request", "仅接受 .ttml 格式的歌词文件", 400);
+    }
     const item = await createLyrics(id, {
       label: params.get("label") ?? "",
       isDefault: ["true", "1"].includes((params.get("is_default") ?? "").trim().toLowerCase()),

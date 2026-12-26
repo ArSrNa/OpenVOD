@@ -15,6 +15,9 @@ import {
   MEDIA_CATEGORY_DESCRIPTION_MAX,
   MEDIA_CATEGORY_NAME_MAX,
   MEDIA_CATEGORY_SORT_MAX,
+  MEDIA_CUSTOM_METADATA_KEY_MAX,
+  MEDIA_CUSTOM_METADATA_MAX_ENTRIES,
+  MEDIA_CUSTOM_METADATA_VALUE_MAX,
   MEDIA_DESCRIPTION_MAX,
   MEDIA_TAGS_MAX,
   MEDIA_TAG_LENGTH_MAX,
@@ -1014,9 +1017,49 @@ export const MediaTagsRequest = z
   )
   .max(MEDIA_TAGS_MAX, `最多 ${MEDIA_TAGS_MAX} 个标签`);
 
+/** 独立自定义元数据（key → value）：与分类 / 描述 / 标签分开，音视频通用 */
+export const MediaCustomMetadataMap = z
+  .record(
+    z.string(),
+    z.string().max(
+      MEDIA_CUSTOM_METADATA_VALUE_MAX,
+      `单个值最多 ${MEDIA_CUSTOM_METADATA_VALUE_MAX} 个字符`,
+    ),
+  )
+  .superRefine((map, ctx) => {
+    const entries = Object.entries(map);
+    if (entries.length > MEDIA_CUSTOM_METADATA_MAX_ENTRIES) {
+      ctx.addIssue({
+        code: "custom",
+        message: `自定义元数据最多 ${MEDIA_CUSTOM_METADATA_MAX_ENTRIES} 项`,
+      });
+      return;
+    }
+    const seen = new Set<string>();
+    for (const [rawKey] of entries) {
+      const key = rawKey.trim();
+      if (!key) {
+        ctx.addIssue({ code: "custom", message: "自定义元数据的键不能为空", path: [rawKey] });
+        continue;
+      }
+      if (key.length > MEDIA_CUSTOM_METADATA_KEY_MAX) {
+        ctx.addIssue({
+          code: "custom",
+          message: `单个键最多 ${MEDIA_CUSTOM_METADATA_KEY_MAX} 个字符`,
+          path: [rawKey],
+        });
+      }
+      if (seen.has(key)) {
+        ctx.addIssue({ code: "custom", message: `自定义元数据的键重复：${key}`, path: [rawKey] });
+      }
+      seen.add(key);
+    }
+  });
+
 /**
  * PATCH /api/admin/media/{id}：媒资字段部分更新（spec.md §8.2）。
- * `title` 走重命名语义（只改展示名）；`description` / `tags` / `category_id` 即「自定义元数据」设置；
+ * `title` 走重命名语义（只改展示名）；`description` / `tags` / `category_id` 是分类、描述与标签；
+ * `custom_metadata` 是独立的 key-value 自定义元数据（整体替换，null / 空对象 = 清空）；
  * `uploaded_at` 为自定义上传时间：**不进入**元数据投影与分发端下发，仅管理端展示 + 分发端列表排序回退（spec.md §3.1）。
  */
 export const UpdateMediaRequest = z
@@ -1031,6 +1074,8 @@ export const UpdateMediaRequest = z
     tags: MediaTagsRequest.nullable().optional(),
     /** 归属分类 ID；null = 移出分类（分类必须存在，服务端校验） */
     category_id: z.string().nullable().optional(),
+    /** 独立自定义元数据（key → value）；整体替换，null / {} = 清空 */
+    custom_metadata: MediaCustomMetadataMap.nullable().optional(),
     /** 自定义上传时间（ISO 8601，UTC `Z` 或带时区偏移）；null = 恢复默认（回退存储对象原始写入时间） */
     uploaded_at: z
       .iso.datetime({ offset: true, error: "上传时间必须是合法的 ISO 8601 时间" })
@@ -1038,6 +1083,58 @@ export const UpdateMediaRequest = z
       .optional(),
   })
   .refine((v) => Object.keys(v).length > 0, { message: "没有需要更新的字段" });
+
+// ---- 媒资批量操作（管理端专用）：逐条处理并在 failed 里回报失败项 -- 不进 gen-json 清单 ----
+
+/** 单次批量操作的媒资数量上限（与转码任务批量删除同口径） */
+export const MEDIA_BATCH_MAX = 200;
+
+const MediaBatchIds = z
+  .array(z.string().min(1))
+  .min(1, "请至少选择一个媒资")
+  .max(MEDIA_BATCH_MAX, `一次最多操作 ${MEDIA_BATCH_MAX} 个媒资`);
+
+const MediaBatchFailedItem = z.object({
+  id: z.string(),
+  message: z.string(),
+});
+
+export const BatchDeleteMediaRequest = z.object({
+  ids: MediaBatchIds,
+});
+
+export const BatchDeleteMediaResponse = z.object({
+  deleted: z.array(z.string()),
+  failed: z.array(MediaBatchFailedItem),
+});
+
+export const BatchUpdateMediaCategoryRequest = z.object({
+  field: z.literal("category"),
+  ids: MediaBatchIds,
+  /** null = 迁回该媒资类型的系统默认分类「其他」 */
+  category_id: z.string().nullable(),
+});
+
+export const BatchUpdateMediaCustomMetadataRequest = z.object({
+  field: z.literal("custom_metadata"),
+  ids: MediaBatchIds,
+  custom_metadata: MediaCustomMetadataMap,
+  /** false（默认）= 合并写入（同名键覆盖，其余保留）；true = 整体替换 */
+  overwrite: z.boolean().default(false),
+});
+
+/** PATCH /api/admin/media/batch 请求体：按 field 区分批量改分类 / 批量改自定义元数据 */
+export const BatchUpdateMediaRequest = z.discriminatedUnion("field", [
+  BatchUpdateMediaCategoryRequest,
+  BatchUpdateMediaCustomMetadataRequest,
+]);
+
+export const BatchUpdateMediaCategoryResponse = z.object({
+  updated: z.array(z.string()),
+  failed: z.array(MediaBatchFailedItem),
+});
+
+export const BatchUpdateMediaCustomMetadataResponse = BatchUpdateMediaCategoryResponse;
 
 /**
  * 自定义元数据（管理端读取形态：三项**恒在**，空值分别为 null / null / []，便于表单回填）；

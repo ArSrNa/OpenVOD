@@ -33,6 +33,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       title: req.nextUrl.searchParams.get("title"),
       body: req.body,
     });
+    if (result.duplicate) return apiJson(result, 200);
     // 异步触发元数据生成（spec.md §2.1）：`after()` 在响应发送后执行，探测失败只告警（不抛）；
     // 前端收 `metadata.status="pending"` 后按递增间隔轮询详情直至 probe 就绪（lib/metadata-poll.ts）
     after(async () => {

@@ -327,7 +327,13 @@ export const MEDIA_CUSTOM_KEYS = {
   tags: "tags",
 } as const;
 
-/** 自定义元数据中的分类投影（含 name / path 快照，分发端零 join 即可输出；分类改名 / 移动会同步刷新） */
+/** 独立自定义元数据（key → value）在 media.custom_data 里的保留键；与分类 / 描述 / 标签互不混用 */
+export const MEDIA_CUSTOM_METADATA_KEY = "custom_metadata";
+export const MEDIA_CUSTOM_METADATA_MAX_ENTRIES = 50;
+export const MEDIA_CUSTOM_METADATA_KEY_MAX = 64;
+export const MEDIA_CUSTOM_METADATA_VALUE_MAX = 512;
+
+/** 分类投影（含 name / path 快照，分发端零 join 即可输出；分类改名 / 移动会同步刷新） */
 export interface MediaCustomCategory {
   id: string;
   name: string;
@@ -335,11 +341,13 @@ export interface MediaCustomCategory {
   path: string;
 }
 
-/** 媒资自定义元数据 v1 结构（= media.custom_data 的投影；空项不下发） */
+/** media.custom_data 结构（分类 / 描述 / 标签投影 + 独立自定义 key-value；空项不下发） */
 export interface MediaCustomData {
   category?: MediaCustomCategory;
   description?: string;
   tags?: string[];
+  /** 独立自定义元数据 key-value（管理端读写；不在分发端公开白名单内） */
+  custom_metadata?: Record<string, string>;
 }
 
 /** 分类路径：祖先名序列 → 展示字符串（`["电影","科幻"]` → `电影 / 科幻`） */

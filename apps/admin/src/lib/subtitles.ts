@@ -42,6 +42,11 @@ export const defaultSubtitleDeps: SubtitleDeps = {
   mediaExists: async (mediaId) =>
     Boolean(await db().media.findUnique({ where: { id: mediaId }, select: { id: true } })),
 
+  isAudioMedia: async (mediaId) => {
+    const row = await db().media.findUnique({ where: { id: mediaId }, select: { mediaType: true } });
+    return row?.mediaType === "AUDIO";
+  },
+
   listTracks: async (mediaId) => {
     const rows = await db().mediaSubtitle.findMany({
       where: { mediaId },

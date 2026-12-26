@@ -23,9 +23,11 @@ import { useTableBodyHeight } from "./tableScroll";
 const STATUS_META: Record<UploadTaskStatus, { color: string; label: string }> = {
   PENDING: { color: "default", label: "待上传" },
   QUEUED: { color: "default", label: "排队中" },
+  HASHING: { color: "processing", label: "检查重复" },
   UPLOADING: { color: "processing", label: "上传中" },
   METADATA: { color: "processing", label: "元数据生成中" },
   DONE: { color: "success", label: "完成" },
+  SKIPPED: { color: "default", label: "已跳过" },
   FAILED: { color: "error", label: "失败" },
   CANCELED: { color: "warning", label: "已取消" },
 };
@@ -91,7 +93,8 @@ export function MediaUpload() {
   ).length;
   const failedCount = tasks.filter((t) => t.status === "FAILED").length;
   const finishedCount = tasks.filter(
-    (t) => t.status === "DONE" || t.status === "FAILED" || t.status === "CANCELED",
+    (t) =>
+      t.status === "DONE" || t.status === "SKIPPED" || t.status === "FAILED" || t.status === "CANCELED",
   ).length;
 
   const columns: ColumnsType<UploadTask> = [
@@ -137,6 +140,15 @@ export function MediaUpload() {
       key: "progress",
       width: 190,
       render: (_, task) => {
+        if (task.status === "HASHING") {
+          return (
+            <Progress
+              percent={task.pct}
+              size="small"
+              format={(p) => `检查重复 ${p ?? 0}%`}
+            />
+          );
+        }
         if (task.status === "UPLOADING") {
           return <Progress percent={task.pct} size="small" />;
         }
@@ -199,9 +211,9 @@ export function MediaUpload() {
       width: 210,
       render: (_, task) => {
         const actions: ReactNode[] = [];
-        if (task.status === "QUEUED" || task.status === "UPLOADING") {
+        if (task.status === "QUEUED" || task.status === "HASHING" || task.status === "UPLOADING") {
           actions.push(
-            <Button size="small" onClick={() => uploadManager.cancel(task.id)}>
+            <Button key="cancel" size="small" onClick={() => uploadManager.cancel(task.id)}>
               取消
             </Button>
           );
@@ -219,7 +231,7 @@ export function MediaUpload() {
             </Button>,
           );
         }
-        if (task.status === "DONE") {
+        if (task.status === "DONE" || task.status === "SKIPPED") {
           actions.push(
             <Button
               key="media"
@@ -228,7 +240,7 @@ export function MediaUpload() {
               style={{ paddingInline: 4 }}
               onClick={() => router.push(isAudioFilename(task.filename) ? "/audio" : "/media")}
             >
-              去媒资列表
+              {task.status === "SKIPPED" ? "查看已有媒资" : "去媒资列表"}
             </Button>,
           );
         }
@@ -246,7 +258,12 @@ export function MediaUpload() {
             </Button>,
           );
         }
-        if (task.status === "DONE" || task.status === "FAILED" || task.status === "CANCELED") {
+        if (
+          task.status === "DONE" ||
+          task.status === "SKIPPED" ||
+          task.status === "FAILED" ||
+          task.status === "CANCELED"
+        ) {
           actions.push(
             <Button
               key="remove"

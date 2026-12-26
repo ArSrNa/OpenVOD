@@ -1,13 +1,20 @@
 // 前端直传对象存储（ADR-0005 上传路径，2026-11-17）：
-//   1. POST /api/admin/media/upload/init?filename=… → { id, uploadUrl, … }（服务端生成 ID 与预签名 PUT）
+//   1. POST /api/admin/media/upload/init?filename=…&hash=… → { id, uploadUrl, … }
+//      （服务端按内容哈希查重；命中已有媒资返回 duplicate，直接跳过上传）
 //   2. XHR PUT 预签名 URL：文件字节直接从浏览器到对象存储，管理端不经手
 //   3. POST /api/admin/media/upload/complete { id } → 服务端确认对象并触发元数据生成
 // 取消 / 失败 → POST /api/admin/media/upload/abort { id } 丢弃占位行与残留对象（best-effort）。
 // 进度条来自 xhr.upload.onprogress；错误分类与流式上传一致（401 → 整队终止，abort → CANCELED）。
 import { calcUploadPct, UploadCanceledError, UploadUnauthorizedError } from "./xhr-upload";
 
+export interface DirectUploadResult {
+  mediaId: string;
+  /** 内容重复，已跳过上传；mediaId 为已有媒资 ID */
+  duplicate?: boolean;
+}
+
 export interface DirectUploadHandle {
-  promise: Promise<{ mediaId: string }>;
+  promise: Promise<DirectUploadResult>;
   abort(): void;
 }
 
@@ -84,11 +91,17 @@ function putToPresignedUrl(
   });
 }
 
-/** 直传一个文件：init → PUT → complete；abort() 中止请求并清理服务端占位 */
+function existingMediaId(payload: Record<string, unknown>): string {
+  const existing = payload.existing as { id?: unknown } | undefined;
+  return typeof existing?.id === "string" ? existing.id : "";
+}
+
+/** 直传一个文件：init → PUT → complete；重复内容直接返回已有媒资 ID（跳过 PUT） */
 export function uploadToStorage(
   file: File,
   filename: string,
   onProgress: (loadedBytes: number, pct: number) => void,
+  hash?: string,
 ): DirectUploadHandle {
   const controller = new AbortController();
   let mediaId: string | null = null;
@@ -105,12 +118,20 @@ export function uploadToStorage(
     void requestJson("/api/admin/media/upload/abort", { id: mediaId, reason }).catch(() => {});
   };
 
-  const promise = (async (): Promise<{ mediaId: string }> => {
+  const promise = (async (): Promise<DirectUploadResult> => {
+    const params = new URLSearchParams({ filename });
+    if (hash) params.set("hash", hash);
     const init = await requestJson(
-      `/api/admin/media/upload/init?filename=${encodeURIComponent(filename)}`,
+      `/api/admin/media/upload/init?${params.toString()}`,
       undefined,
       controller.signal,
     );
+    if (init.duplicate === true) {
+      const existingId = existingMediaId(init);
+      if (!existingId) throw new Error("上传初始化失败：响应缺少已有媒资信息");
+      settled = true;
+      return { mediaId: existingId, duplicate: true };
+    }
     const id = typeof init.id === "string" ? init.id : "";
     const uploadUrl = typeof init.uploadUrl === "string" ? init.uploadUrl : "";
     if (!id || !uploadUrl) throw new Error("上传初始化失败：响应缺少直传地址");
@@ -123,6 +144,12 @@ export function uploadToStorage(
       { id },
       controller.signal,
     );
+    if (done.duplicate === true) {
+      const existingId = existingMediaId(done);
+      if (!existingId) throw new Error("上传失败：响应缺少已有媒资信息");
+      settled = true;
+      return { mediaId: existingId, duplicate: true };
+    }
     settled = true;
     return { mediaId: typeof done.id === "string" ? done.id : id };
   })().catch((e: unknown) => {

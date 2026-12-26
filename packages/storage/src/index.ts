@@ -21,6 +21,8 @@ export interface StorageAdapter {
   /** 流式上传（原视频直传等大文件路径，M1 管理端上传用；避免文件整体进内存） */
   putStream(key: string, body: ReadableStream, contentType?: string): Promise<void>;
   get(key: string): Promise<Uint8Array>;
+  /** 流式读取（大文件哈希 / 校验用；避免整体进内存） */
+  getStream(key: string): Promise<ReadableStream<Uint8Array>>;
   stat(key: string): Promise<StatResult | null>;
   delete(key: string): Promise<void>;
   list(prefix: string): Promise<string[]>;

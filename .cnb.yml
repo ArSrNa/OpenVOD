@@ -8,7 +8,7 @@ include:
     # build: .ide/Dockerfile
     image: docker.cnb.cool/arsrna/media/openvod/dev:latest
   runner:
-    cpus: 32
+    cpus: 16
 
 .install: &install
   name: 安装固定版本 Bun 和仓库依赖
@@ -18,7 +18,7 @@ include:
 .build-dev-image: &build-dev-image
   name: 构建并推送开发环境镜像
   runner:
-    cpus: 32
+    cpus: 16
   services:
     - docker
   stages:
@@ -33,7 +33,7 @@ include:
 .build-delivery-image: &build-delivery-image
   name: 构建并推送 delivery 镜像
   runner:
-    cpus: 32
+    cpus: 16
   services:
     - docker
   stages:
@@ -54,7 +54,7 @@ include:
 .deploy-delivery-edgeone: &deploy-delivery-edgeone
   name: 构建并部署 delivery 到 EdgeOne
   runner:
-    cpus: 32
+    cpus: 16
   docker:
     image: docker.cnb.cool/arsrna/media/openvod/dev:latest
   env:
@@ -75,7 +75,7 @@ include:
 .build-admin-image: &build-admin-image
   name: 构建并推送 admin 镜像
   runner:
-    cpus: 32
+    cpus: 16
   services:
     - docker
   stages:
@@ -89,7 +89,7 @@ include:
 .build-worker-image: &build-worker-image
   name: 构建并推送 worker 镜像
   runner:
-    cpus: 32
+    cpus: 16
   services:
     - docker
   stages:
@@ -177,7 +177,7 @@ include:
 .build-player-image: &build-player-image
   name: 构建并推送 player 镜像
   runner:
-    cpus: 32
+    cpus: 16
   services:
     - docker
   stages:
@@ -223,7 +223,7 @@ include:
       options:
         pattern: packages/player-sdk/coverage/lcov.info
         allowExts: ".ts"
-        lines: 70 # 全量行覆盖率红线（当前 ~98%，低于此值阻断发布）
+        lines: 78
         breakIfNoCoverage: true
       exports:
         lines: SDK_COVERAGE

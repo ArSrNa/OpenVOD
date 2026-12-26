@@ -118,6 +118,16 @@ class DiskStorage implements StorageAdapter {
     return new Uint8Array(readFileSync(this.path(key)));
   }
 
+  async getStream(key: string): Promise<ReadableStream<Uint8Array>> {
+    const data = new Uint8Array(readFileSync(this.path(key)));
+    return new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(data);
+        controller.close();
+      },
+    });
+  }
+
   async stat(key: string): Promise<{ size: number } | null> {
     try {
       const s = statSync(this.path(key));

@@ -134,7 +134,7 @@ export interface PlayerSdk {
 
   /** 拉取字幕 VTT 文本（自动定位所属句柄以支持 403 重签重试，§6.1） */
   fetchSubtitleText(track: PlaybackSubtitle, options?: { signal?: AbortSignal }): Promise<string>;
-  /** 拉取 TTML 歌词原文（SDK 不解析，交给宿主 / am-lyrics，§6.2） */
+  /** 拉取 TTML 歌词原文（SDK 不解析，交给宿主 / ttml-lyrics，§6.2） */
   fetchLyricsText(track: PlaybackLyric, options?: { signal?: AbortSignal }): Promise<string>;
 
   /** 事件订阅；返回取消函数 */
@@ -346,8 +346,8 @@ export interface PlayerSdkStorage {
 
 - **与字幕的差异**：`url === ""` 的歌词轨**不会被过滤**，保留给宿主显示「无歌词 / No source」；分发策略 `lyrics=false` 时 play 仍下发轨道元信息，但直接请求 `.ttml` 会得到 403 `lyrics_not_allowed`；
 - `fetchLyricsText(track, { signal })`：GET `track.url` → `application/ttml+xml` 原文（`no-store`，SDK 不缓存）；403 `bad_token` 自动重签重试一次；`sdk.fetchLyricsText(track)` 是同一能力的便利入口（自动定位所属句柄）；
-- 宿主职责：解析、渲染、与播放进度对齐（apps/player 交给 am-lyrics，每帧把媒体 `currentTime` 写成组件的毫秒时钟）；**换轨必须重新拉取**；token 重签只换 URL、原文不变，不必重拉；
-- TTML profile 差异：Apple 与 AMLL 的行内 `ttm:role="x-translation"` 译文支持不一致，宿主需要做一次翻译适配（apps/player、apps/admin 的 `adaptTtmlTranslations`）；
+- 宿主职责：解析、渲染、与播放进度对齐（apps/player 交给 `ttml-lyrics`，每帧把媒体 `currentTime` 写成组件的毫秒时间）；**换轨必须重新拉取**；token 重签只换 URL、原文不变，不必重拉；
+- TTML 译文：Apple 的 metadata 译文与 AMLL 的行内 `ttm:role="x-translation"` 都由 `ttml-lyrics` 直接解析，宿主无需再做适配；
 - SDK 不做：TTML 解析 / 归一化 / 翻译 / 逐字动画 / 歌词权限判断（权限在分发端）。
 
 ---

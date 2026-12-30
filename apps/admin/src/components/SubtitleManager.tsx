@@ -43,7 +43,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { cuesToTtml } from "@/lib/lyrics-ttml";
 import { fetchSubtitleVtt } from "@/lib/subtitle-client";
 import { parseVttDocument } from "@/lib/vtt-cues";
-import { AmLyricsPreview } from "./AmLyricsPreview";
+import { TtmlLyricsPreview } from "./TtmlLyricsPreview";
 import { SubtitleContentEditor } from "./SubtitleContentEditor";
 import { useTableBodyHeight } from "./tableScroll";
 import { VideoPreviewPlayer } from "./VideoPreviewPlayer";
@@ -107,7 +107,7 @@ async function sendVtt(method: "POST" | "PUT", url: string, file: File): Promise
 export interface SubtitleTracksPanelProps {
   mediaId: string;
   mediaTitle: string | null;
-  /** 媒资类型：音频预览无人画面，改用 am-lyrics 逐行展示（ADR-0024）；缺省按视频处理 */
+  /** 媒资类型：音频预览无人画面，改用 ttml-lyrics 逐行展示（ADR-0024）；缺省按视频处理 */
   mediaType?: "VIDEO" | "AUDIO";
   /** 列表变化回调（页面侧据此刷新媒资字幕数等） */
   onChanged?: () => void;
@@ -143,7 +143,7 @@ export function SubtitleTracksPanel({
   const [preview, setPreview] = useState<SubtitleTrack | null>(null);
   // 预览时间轴的条目（随预览一起取该轨道 VTT 解析；取不到时时间轴只有标尺与游标）
   const [previewCues, setPreviewCues] = useState<PreviewTimelineCue[]>([]);
-  // 音频预览：VTT 条目转行级 TTML 交给 am-lyrics（逐行，不做逐字高亮）
+  // 音频预览：VTT 条目转行级 TTML 交给 ttml-lyrics（逐行，不做逐字高亮）
   const [previewTtml, setPreviewTtml] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
 
@@ -184,7 +184,7 @@ export function SubtitleTracksPanel({
         const doc = parseVttDocument(await fetchSubtitleVtt(mediaId, track.id));
         if (previewSeq.current !== seq) return;
         setPreviewCues(doc.cues);
-        // 音频没有画面：普通字幕转行级 TTML，走 am-lyrics 逐行滚动
+        // 音频没有画面：普通字幕转行级 TTML，走 ttml-lyrics 逐行滚动
         if (mediaType === "AUDIO") {
           const ttml = cuesToTtml(doc.cues);
           if (ttml) setPreviewTtml(ttml);
@@ -521,7 +521,7 @@ export function SubtitleTracksPanel({
       </Typography.Paragraph>
 
       {/* 字幕预览（spec.md §7.6）：视频 = original 原片 + WebVTT（Video.js 原生 <track>）；
-          音频 = original 音频 + 行级 TTML（am-lyrics 逐行滚动）。字幕文本走
+          音频 = original 音频 + 行级 TTML（ttml-lyrics 逐行滚动）。字幕文本走
           GET /media/{id}/subtitles/{trackId}/content（no-store，编辑后重新打开即最新）。 */}
       <Modal
         open={preview !== null}
@@ -533,8 +533,8 @@ export function SubtitleTracksPanel({
       >
         {preview &&
           (mediaType === "AUDIO" ? (
-            // 音频：原片 + 行级 TTML（am-lyrics 逐行滚动，不逐字）
-            <AmLyricsPreview
+            // 音频：原片 + 行级 TTML（ttml-lyrics 逐行滚动，不逐字）
+            <TtmlLyricsPreview
               src={`/api/admin/media/${mediaId}/original`}
               ttml={previewTtml}
               error={previewError}
@@ -687,7 +687,7 @@ export interface SubtitleManagerProps {
   /** 目标媒资；null = 抽屉关闭 */
   mediaId: string | null;
   mediaTitle: string | null;
-  /** 音频预览改走 am-lyrics（逐行），缺省按视频处理 */
+  /** 音频预览改走 ttml-lyrics（逐行），缺省按视频处理 */
   mediaType?: "VIDEO" | "AUDIO";
   onClose: () => void;
 }

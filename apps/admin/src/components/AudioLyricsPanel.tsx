@@ -1,13 +1,12 @@
 "use client";
 
 // 音频产物试听弹窗里的歌词区（ADR-0024）：产物是 audio-only HLS，媒体元素由 HlsPreviewPlayer 提供。
-// 有 TTML 轨：下拉选择 → 拉原文 → 翻译适配 → AmLyricsStage 逐字渲染（与时钟同步）。
+// 有 TTML 轨：下拉选择 → 拉原文 → TtmlLyricsStage 逐字渲染（与时钟同步）。
 // 没有 TTML 轨：下拉与舞台都显示 “No source”，而不是留空白。
 import { Card, Flex, Select, Typography } from "antd";
 import { useEffect, useRef, useState, type RefObject } from "react";
 
-import { adaptTtmlTranslations } from "@/lib/lyrics-ttml";
-import { AmLyricsStage } from "./AmLyricsStage";
+import { TtmlLyricsStage } from "./TtmlLyricsStage";
 
 interface LyricsTrack {
   id: string;
@@ -84,7 +83,7 @@ export function AudioLyricsPanel({
         return res.text();
       })
       .then((raw) => {
-        if (!cancelled && contentSeq.current === seq) setTtml(adaptTtmlTranslations(raw));
+        if (!cancelled && contentSeq.current === seq) setTtml(raw);
       })
       .catch((e: unknown) => {
         if (!cancelled && contentSeq.current === seq) {
@@ -132,7 +131,7 @@ export function AudioLyricsPanel({
           </Typography.Text>
         </Flex>
       ) : (
-        <AmLyricsStage
+        <TtmlLyricsStage
           mediaRef={mediaRef}
           ttml={ttml}
           error={error}

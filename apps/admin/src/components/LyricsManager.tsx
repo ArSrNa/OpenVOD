@@ -1,6 +1,6 @@
 "use client";
 
-// TTML 歌词轨管理抽屉（ADR-0024）：与字幕分开，多轨按独立 ID，播放器与预览都由 am-lyrics 渲染逐字歌词。
+// TTML 歌词轨管理抽屉（ADR-0024）：与字幕分开，多轨按独立 ID，播放器与预览都由 ttml-lyrics 渲染逐字歌词。
 import {
   DeleteOutlined,
   EditOutlined,
@@ -15,8 +15,7 @@ import type { ColumnsType } from "antd/es/table";
 
 import { LYRICS_MAX_BYTES } from "@openvod/shared";
 import { formatSize } from "@/lib/format";
-import { adaptTtmlTranslations } from "@/lib/lyrics-ttml";
-import { AmLyricsPreview } from "./AmLyricsPreview";
+import { TtmlLyricsPreview } from "./TtmlLyricsPreview";
 
 interface LyricsTrack {
   id: string;
@@ -188,7 +187,7 @@ export function LyricsManager({ mediaId, mediaTitle, onClose }: { mediaId: strin
       const res = await fetch(`/api/admin/media/${mediaId}/lyrics/${track.id}/content`, { cache: "no-store" });
       if (!res.ok) throw new Error(await parseError(res));
       const raw = await res.text();
-      if (previewSeq.current === seq) setPreviewTtml(adaptTtmlTranslations(raw));
+      if (previewSeq.current === seq) setPreviewTtml(raw);
     } catch (e) {
       if (previewSeq.current === seq) setPreviewError((e as Error).message);
     }
@@ -244,7 +243,7 @@ export function LyricsManager({ mediaId, mediaTitle, onClose }: { mediaId: strin
       extra={<Button icon={<ReloadOutlined />} loading={loading} onClick={() => void load()}>刷新</Button>}
     >
       <Space direction="vertical" style={{ width: "100%" }} size={12}>
-        <Typography.Text type="secondary">TTML 歌词由 am-lyrics 渲染逐字效果（播放页与「预览」一致）；此处管理歌词文件与轨道。</Typography.Text>
+        <Typography.Text type="secondary">此处管理 TTML 歌词文件与轨道，逐字效果可在「预览」中查看。</Typography.Text>
         <Space wrap>
           <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>新增歌词轨</Button>
         </Space>
@@ -313,7 +312,7 @@ export function LyricsManager({ mediaId, mediaTitle, onClose }: { mediaId: strin
         ) : null}
       </Modal>
 
-      {/* 歌词预览：原片音频 + 该轨 TTML（am-lyrics 逐字高亮，与播放页同一渲染器） */}
+      {/* 歌词预览：原片音频 + 该轨 TTML（逐字高亮，与播放页同一渲染器） */}
       <Modal
         open={!!preview}
         title={`歌词预览：${preview?.label ?? ""}`}
@@ -323,7 +322,7 @@ export function LyricsManager({ mediaId, mediaTitle, onClose }: { mediaId: strin
         destroyOnHidden
       >
         {preview && mediaId ? (
-          <AmLyricsPreview
+          <TtmlLyricsPreview
             src={`/api/admin/media/${mediaId}/original`}
             ttml={previewTtml}
             error={previewError}

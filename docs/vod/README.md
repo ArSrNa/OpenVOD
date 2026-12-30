@@ -79,7 +79,7 @@ flowchart LR
 | [ADR-0021](./decisions/0021-media-product-visibility-and-default.md) | 媒资级转码产物展示与默认产物 | 已接受 |
 | [ADR-0022](./decisions/0022-user-distribution-policy.md) | 用户级分发策略（列表范围 / 产物模板 / 字幕 / 并发） | 已接受（已实现） |
 | [ADR-0023](./decisions/0023-audio-media.md) | 音频媒资（类型 / 元数据 / 封面 / audio-only HLS 转码与加密） | 已接受（已实现） |
-| [ADR-0024](./decisions/0024-subtitle-formats-and-ttml-lyrics.md) | 字幕格式扩展与 TTML 歌词轨（VTT/SRT/LRC；am-lyrics 渲染） | 已接受（后端 + SDK + 播放器已实现） |
+| [ADR-0024](./decisions/0024-subtitle-formats-and-ttml-lyrics.md) | 字幕格式扩展与 TTML 歌词轨（VTT/SRT/LRC；ttml-lyrics 渲染） | 已接受（后端 + SDK + 播放器已实现） |
 | [ADR-0025](./decisions/0025-distribution-type-and-category-kind.md) | 分发类型策略与分类按类型拆树 | 已接受（已实现） |
 | [ADR-0026](./decisions/0026-original-file-access-policy.md) | 分发策略允许访问未转码原文件（伪产物 `original` + 签名直出） | 已接受（已实现） |
 | [ADR-0027](./decisions/0027-admin-lifecycle-hooks.md) | 管理端生命周期 Hook（事件 → 自定义 Shell 脚本） | 已接受（已实现） |

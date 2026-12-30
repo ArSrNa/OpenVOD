@@ -1098,7 +1098,7 @@ t = ⌊(now + ttl) / ttl⌋ · ttl + ttl           # V：过期时刻；不论�
   - 切换中控件 loading 且不可重复触发；选中当前项为空操作（不重新 play）；
   - 切换失败（409 `not_playable` / 网络）→ 提示错误，**不打断当前播放**；
 - **字幕**：`subtitles[]` 逐条挂 `<track kind="subtitles" srclang={lang} label={label} default={is_default}>`，`src` = 响应 `url`（`typ=v` token，绑会话，§7.5）；选轨 / 关闭走播放器字幕菜单（皮肤内置）；无字幕时菜单自然不出现；
-- **TTML 歌词**（ADR-0024，与管理端同一套）：`play` 下发 `lyrics[]`（`id` / `label` / `is_default` / 带 `typ=l` 签名 token 的 `url`）；多轨时下拉切换（默认 `is_default`），原文经 `fetchLyricsText` 拉取 → `adaptTtmlTranslations` 适配行内译文 → `am-lyrics` 逐字高亮 + 点击行跳转；`url` 为空（分发策略未开放）时不渲染歌词区；
+- **TTML 歌词**（ADR-0024，与管理端同一套）：`play` 下发 `lyrics[]`（`id` / `label` / `is_default` / 带 `typ=l` 签名 token 的 `url`）；多轨时下拉切换（默认 `is_default`），原文经 `fetchLyricsText` 拉取 → `ttml-lyrics` 逐字高亮 + 点击行跳转；`url` 为空（分发策略未开放）时不渲染歌词区；
 - **元数据区**：视频 = probe（宽×高 / 视频编码 / 音频编码 / 码率），音频 = probe（音频编码 / 码率 / 采样率 / 声道），custom（分类 / 描述 / 标签）；
 - **错误与诊断**：清单 / 分片加载失败 → CORS / token 过期 / 产物不完整提示（复用管理端文案思路，§6.6）；409 `not_playable` / `session_limit` → 直接展示分发端消息；提供「重新播放」（重新 play + 重载，覆盖 token 过期场景）。
 

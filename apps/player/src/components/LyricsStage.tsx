@@ -1,44 +1,21 @@
 "use client";
 
-// TTML 歌词舞台（ADR-0024）：交给 am-lyrics（MPL-2.0）渲染，宿主只负责两件事——
+// TTML 歌词舞台（ADR-0024）：交给 <ttml-lyrics> 渲染，宿主只负责两件事——
 //   1. 用 handle.fetchLyricsText 拉 typ=l 签名地址的原文（403 bad_token 由 SDK 重签重试）；
-//   2. 每帧把媒体时钟（秒）写成组件的毫秒 currentTime。
-// 组件不解析歌词，也不访问任何第三方源：`noAutoAlternates` 关掉自动换源，页脚 / 下载区在
-// 挂载后隐藏（Shadow DOM 内部，外部 CSS 够不到，只能注入一条 style）。
+//   2. 每帧把媒体时钟（秒）写成组件的毫秒时间。
+// 组件原生支持行内译文与 Apple metadata 译文，不需要在拉取后做翻译适配。
 import { Alert, Card, Flex, Select, Spin, Typography } from "antd";
-import dynamic from "next/dynamic";
 import {
+  createElement,
   useCallback,
   useEffect,
   useRef,
   useState,
-  type ComponentType,
-  type CSSProperties,
   type RefObject,
 } from "react";
 
 import { DeliveryError, type PlaybackLyric } from "openvod-jssdk";
-import { adaptTtmlTranslations } from "@/lib/ttml";
-
-interface AmLyricsElement extends HTMLElement {
-  currentTime: number;
-  paused: boolean;
-  ttml?: string;
-  showTranslation?: boolean;
-  autoScroll?: boolean;
-  interpolate?: boolean;
-  noAutoAlternates?: boolean;
-  requestUpdate?: () => void;
-}
-
-/** /react 入口不注册自定义元素，必须先 import am-lyrics.js，否则只会渲染出空标签 */
-const AmLyrics = dynamic(
-  () =>
-    import("@uimaxbai/am-lyrics/am-lyrics.js").then(() =>
-      import("@uimaxbai/am-lyrics/react").then((m) => m.AmLyrics),
-    ),
-  { ssr: false },
-) as unknown as ComponentType<Record<string, unknown>>;
+import type { TTMLLyrics } from "ttml-lyrics";
 
 interface LyricsStageProps {
   /** play 下发的歌词轨（url 为空 = 策略未开放，直接不展示） */
@@ -51,32 +28,12 @@ interface LyricsStageProps {
   height?: number;
 }
 
-/**
- * 隐藏组件自带的页脚内容与下载区（下载区会列出第三方歌词源，产品界面不应出现）。
- * 注意只隐藏内容：`.lyrics-footer` 本身参与滚动高度计算（offsetTop/offsetHeight）并带 50vh 底部留白，
- * display:none 会把滚动高度压成容器高度，导致自动滚动目标被 clamp 到 0（滚一下就跳回顶部）。
- */
-function trimChrome(view: AmLyricsElement): void {
-  const root = view.shadowRoot;
-  if (!root || view.dataset.openvodChromeTrimmed === "1") return;
-  const style = document.createElement("style");
-  style.textContent =
-    ".lyrics-footer .footer-content,.lyrics-footer .source-switch-btn,.download-controls{display:none!important}";
-  root.appendChild(style);
-  view.dataset.openvodChromeTrimmed = "1";
-}
-
 function describeError(error: unknown): string {
   if (error instanceof DeliveryError) {
     return error.code === "lyrics_not_allowed" ? "该账号的分发策略未开放歌词" : error.message;
   }
   return error instanceof Error ? error.message : String(error);
 }
-
-/** 歌词顶部留白（组件默认 12%）：让当前行更靠下，不贴顶 */
-const TOP_PADDING_STYLE: CSSProperties & { "--lyrics-scroll-padding-top": string } = {
-  "--lyrics-scroll-padding-top": "25%",
-};
 
 export function LyricsStage({ tracks, mediaRef, fetchText, height = 440 }: LyricsStageProps) {
   // 策略关闭时后端仍下发轨道元信息（url 为空），这些不该出现在播放页
@@ -85,9 +42,40 @@ export function LyricsStage({ tracks, mediaRef, fetchText, height = 440 }: Lyric
   const [ttml, setTtml] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const lyricsRef = useRef<AmLyricsElement | null>(null);
+  const [ready, setReady] = useState(false);
+  const lyricsRef = useRef<TTMLLyrics | null>(null);
   const fetchRef = useRef(fetchText);
   fetchRef.current = fetchText;
+  // 点击歌词行跳转（lineclick 的 startTime / endTime 为毫秒）
+  const seek = useCallback(
+    (event: Event) => {
+      const detail = (event as CustomEvent<{ startTime?: number }>).detail;
+      const media = mediaRef.current;
+      if (!media || typeof detail?.startTime !== "number") return;
+      media.currentTime = detail.startTime / 1000;
+    },
+    [mediaRef],
+  );
+  const attach = useCallback(
+    (node: TTMLLyrics | null) => {
+      const prev = lyricsRef.current;
+      if (prev && prev !== node) prev.removeEventListener("lineclick", seek);
+      lyricsRef.current = node;
+      node?.addEventListener("lineclick", seek);
+    },
+    [seek],
+  );
+
+  // 自定义元素在模块导入时通过 customElements.define 注册，只能在浏览器加载
+  useEffect(() => {
+    let cancelled = false;
+    void import("ttml-lyrics").then(() => {
+      if (!cancelled) setReady(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // 默认轨：is_default 优先；列表变化（换源 / 重签）后保持当前选择
   useEffect(() => {
@@ -120,7 +108,7 @@ export function LyricsStage({ tracks, mediaRef, fetchText, height = 440 }: Lyric
     fetchRef
       .current(track, controller.signal)
       .then((raw) => {
-        if (!controller.signal.aborted) setTtml(adaptTtmlTranslations(raw));
+        if (!controller.signal.aborted) setTtml(raw);
       })
       .catch((e: unknown) => {
         if (!controller.signal.aborted) setError(describeError(e));
@@ -132,66 +120,24 @@ export function LyricsStage({ tracks, mediaRef, fetchText, height = 440 }: Lyric
     // 只按轨道切；token 重签会让 tracks 换一批新 URL，但 TTML 原文没变，不该重新拉取（避免歌词闪一下）
   }, [trackId]);
 
-  // 时钟桥：媒体秒 → 组件毫秒；顺便把 Shadow DOM 里的附加 UI 收掉
+  useEffect(() => {
+    const view = lyricsRef.current;
+    if (!view || !ttml) return;
+    void view.setLyricLines(ttml);
+  }, [ttml, ready]);
+
+  // 时钟桥：媒体秒 → 组件毫秒；组件自己的 rAF 循环负责逐帧渲染
   useEffect(() => {
     let raf = 0;
     const tick = () => {
       const media = mediaRef.current;
       const view = lyricsRef.current;
-      if (media && view) {
-        view.currentTime = media.currentTime * 1000;
-        view.paused = media.paused;
-        trimChrome(view);
-      }
+      if (media && view) view.setCurrentTime(media.currentTime * 1000);
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [mediaRef]);
-
-  // 点击歌词跳转（组件把行首时间以毫秒抛在 event.detail.timestamp）
-  const seek = useCallback(
-    (event: Event) => {
-      const detail = (event as CustomEvent<{ timestamp?: number }>).detail;
-      const media = mediaRef.current;
-      if (!media || typeof detail?.timestamp !== "number") return;
-      media.currentTime = detail.timestamp / 1000;
-    },
-    [mediaRef],
-  );
-
-  /**
-   * 属性自己写，不走 @lit/react 的 prop 映射：包装层在部分打包 / 条件导出下不会把 prop 写进元素，
-   * 元素拿不到 ttml 就只剩 “No lyrics found.”。callback ref 在元素真正挂载时执行，
-   * 也覆盖 dynamic 引入导致的首次挂载延迟；属性延后一个宏任务写，避开元素首次初始化。
-   */
-  const applyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const attach = useCallback(
-    (node: AmLyricsElement | null) => {
-      const prev = lyricsRef.current;
-      if (prev && prev !== node) prev.removeEventListener("line-click", seek);
-      lyricsRef.current = node;
-      if (applyTimer.current) {
-        clearTimeout(applyTimer.current);
-        applyTimer.current = null;
-      }
-      if (!node) return;
-      node.addEventListener("line-click", seek);
-      if (!ttml) return;
-      applyTimer.current = setTimeout(() => {
-        applyTimer.current = null;
-        const view = lyricsRef.current;
-        if (!view || view !== node) return;
-        view.ttml = ttml;
-        view.autoScroll = true;
-        view.interpolate = true;
-        view.noAutoAlternates = true;
-        view.showTranslation = true;
-        view.requestUpdate?.();
-      }, 0);
-    },
-    [seek, ttml],
-  );
 
   if (playable.length === 0) return null;
 
@@ -223,12 +169,11 @@ export function LyricsStage({ tracks, mediaRef, fetchText, height = 440 }: Lyric
       styles={{ body: { padding: 0 } }}
     >
       <div style={{ position: "relative", height, background: "#0a0a0d", overflow: "hidden" }}>
-        {ttml ? (
-          // 变量写在元素 inline style：组件的 :host 规则也声明了同名变量，继承值会被覆盖
-          <AmLyrics
-            ref={attach}
-            style={{ display: "block", height: "100%", ...TOP_PADDING_STYLE }}
-          />
+        {ready && ttml ? (
+          createElement("ttml-lyrics", {
+            ref: attach,
+            style: { display: "block", height: "100%" },
+          })
         ) : (
           <Flex align="center" justify="center" style={{ height: "100%", padding: 16 }}>
             {error ? (

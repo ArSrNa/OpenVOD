@@ -138,7 +138,7 @@ const track = handle.lyrics.find((t) => t.is_default) ?? handle.lyrics[0];
 
 if (track?.url) {
   const ttml = await handle.fetchLyricsText(track); // TTML 原文，SDK 只负责传输
-  // 交给 am-lyrics 之类的渲染器，把播放器 currentTime 喂进去
+  // 交给 ttml-lyrics 之类的渲染器，把播放器 currentTime 喂进去
 }
 ```
 

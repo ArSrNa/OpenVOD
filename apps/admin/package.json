@@ -13,9 +13,7 @@
     "@ant-design/nextjs-registry": "^1.1.0",
     "@ant-design/pro-components": "^2.8.10",
     "@ant-design/v5-patch-for-react-19": "^1.0.3",
-    "@lit/react": "^1.0.8",
     "@monaco-editor/react": "^4.7.0",
-    "@uimaxbai/am-lyrics": "^1.9.2",
     "@openvod/contracts": "workspace:*",
     "@openvod/crypto": "workspace:*",
     "@openvod/db": "workspace:*",
@@ -36,7 +34,8 @@
     "next": "^16.3.5",
     "react": "^19.0.0",
     "react-av-timeline": "^3.0.4",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "ttml-lyrics": "^0.1.9"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.3",

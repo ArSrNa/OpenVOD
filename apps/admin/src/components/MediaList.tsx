@@ -2122,7 +2122,7 @@ export function MediaList({ mediaType = "VIDEO" }: { mediaType?: "VIDEO" | "AUDI
                 style={{ width: "100%" }}
                 src={`/api/admin/media/${preview.id}/original`}
               />
-              {/* 音频预览：TTML 歌词轨下拉 + am-lyrics 逐字；没有歌词轨时显示 No source */}
+              {/* 音频预览：TTML 歌词轨下拉 + ttml-lyrics 逐字；没有歌词轨时显示 No source */}
               <AudioLyricsPanel mediaId={preview.id} mediaRef={previewAudioRef} />
             </>
           ) : (

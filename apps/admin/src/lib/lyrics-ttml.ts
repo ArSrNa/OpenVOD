@@ -1,12 +1,7 @@
-// 管理端歌词预览的 TTML 工具（ADR-0024）：
-// 1. `adaptTtmlTranslations`：AMLL 风格的行内 `ttm:role="x-translation"` 译文改为
-//    Apple 的 metadata 翻译（am-lyrics 只认后者），否则译文会被当歌词拼进正文；
-// 2. `cuesToTtml`：普通字幕（VTT / SRT / LRC 已由上传链路归一化成 WebVTT）转成
-//    **行级** TTML —— 只有整行 begin/end、没有逐字 span，交给 am-lyrics 逐行滚动展示。
+// 管理端音频预览的 TTML 工具（ADR-0024）：普通字幕（VTT / SRT / LRC 已由上传链路归一化成 WebVTT）
+// 转成 **行级** TTML —— 只有整行 begin/end、没有逐字 span，交给 ttml-lyrics 逐行滚动展示。
 import type { VttCue } from "./vtt-cues";
 
-const TRANSLATION_SPAN_RE = /<span\b[^>]*ttm:role="x-translation"[^>]*>([\s\S]*?)<\/span>/g;
-const PARAGRAPH_RE = /<p\b[^>]*itunes:key="([^"]+)"[^>]*>([\s\S]*?)<\/p>/g;
 /** WebVTT 正文里的内联标记（`<b>` / `<c.x>` / `<00:00:01.000>` 等）预览时直接丢弃 */
 const VTT_INLINE_TAG_RE = /<[^>]*>/g;
 
@@ -28,37 +23,6 @@ function escapeXml(text: string): string {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
-}
-
-/** 无内联翻译时原样返回（幂等） */
-export function adaptTtmlTranslations(source: string): string {
-  const translations: Array<{ key: string; text: string }> = [];
-
-  const out = source.replace(PARAGRAPH_RE, (whole, key: string, inner: string) => {
-    let text = "";
-    const cleaned = inner.replace(TRANSLATION_SPAN_RE, (_span, content: string) => {
-      text += decodeXml(content.replace(VTT_INLINE_TAG_RE, "")).trim();
-      return "";
-    });
-    if (text) translations.push({ key, text });
-    return whole.replace(inner, cleaned);
-  });
-
-  if (translations.length === 0) return source;
-
-  const block =
-    `<translations xml:lang="zh-CN">` +
-    translations
-      .map(
-        (t) =>
-          `<translation for="${escapeXml(t.key)}"><text for="${escapeXml(t.key)}">${escapeXml(
-            t.text,
-          )}</text></translation>`,
-      )
-      .join("") +
-    `</translations>`;
-
-  return out.replace("</metadata>", `${block}</metadata>`);
 }
 
 function pad(value: number, width = 2): string {
@@ -86,7 +50,7 @@ function cueTextToTtml(text: string): string {
 
 /**
  * WebVTT 条目 → 行级 TTML。
- * 刻意不生成逐字 span：am-lyrics 会把这种 TTML 当作「整行同步」渲染，不出现卡拉 OK 高亮。
+ * 刻意不生成逐字 span：不能凭空造逐字时间，只按整行时间滚动展示。
  * 无 cue 时返回 `null`（调用方展示「无可预览条目」而不是空白舞台）。
  */
 export function cuesToTtml(cues: readonly VttCue[]): string | null {

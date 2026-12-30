@@ -15,7 +15,7 @@ interface MediaOption {
   id: string;
   title: string | null;
   subtitleCount: number;
-  /** 音频媒资的预览走 am-lyrics（逐行），视频仍用原生字幕层 */
+  /** 音频媒资的预览走 ttml-lyrics（逐行），视频仍用原生字幕层 */
   mediaType?: "VIDEO" | "AUDIO";
 }
 

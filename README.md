@@ -25,9 +25,9 @@ DEMO：https://live.arsrna.cn/vod?id=48063902
 
 ## 音频和歌词
 
-1.3.0版本开始，新增了音频功能，可以开始制作你的音乐站了！与视频类似，音频媒资允许统一管理，然后统一分发，也加入了HLS加密功能，让音频也有私有化HLS加密。加入了特色ttml歌词管理，可以实现Apple Music歌词的效果，你可以上传自己的ttml歌词，或者参考 https://music-2025.arsrna.cn 动画效果。
+1.3.0版本开始，新增了音频功能，可以开始制作你的音乐站了！与视频类似，音频媒资允许统一管理，然后统一分发，也加入了HLS加密功能，让音频也有私有化HLS加密。加入了特色ttml歌词管理，可以实现Apple Music歌词的效果，你可以上传自己的ttml歌词，或者参考 https://music-2026.arsrna.cn 动画效果。
 
-我们也提供了基础歌词库：[https://cnb.cool/arsrna/lyrics-db](https://cnb.cool/arsrna/lyrics-db)，以及API文档，可参考使用。
+我们也提供了基础歌词库：[https://cnb.cool/arsrna/lyrics-db](https://cnb.cool/arsrna/lyrics-db)，以及API文档，可参考使用。歌词展示组件是开源的，欢迎体验及反馈：[https://cnb.cool/arsrna/os/ttml-lyrics](https://cnb.cool/arsrna/os/ttml-lyrics)
 
 ![](images/lyrics-preview.png)
 

@@ -91,7 +91,7 @@ export const STORAGE_KEYS = {
 /** 探测间隔默认值 / 取值范围（秒），系统设置「探测设置」可调 */
 export const STATUS_PROBE_INTERVAL_DEFAULT_SEC = 300;
 export const STATUS_PROBE_INTERVAL_MIN_SEC = 5;
-export const STATUS_PROBE_INTERVAL_MAX_SEC = 600;
+export const STATUS_PROBE_INTERVAL_MAX_SEC = 86400;
 /** 常驻 Worker 覆盖写心跳的间隔 */
 export const STATUS_PROBE_WORKER_HEARTBEAT_MS = 15_000;
 /** 超过这么久未更新心跳判定 Worker 离线（3 个心跳周期） */

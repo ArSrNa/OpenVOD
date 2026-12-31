@@ -16,6 +16,8 @@ export interface SettingField {
   placeholder?: string;
   /** type="enum" 时的可选项；后端 enumValidator 校验同一取值集合 */
   options?: Array<{ value: string; label: string }>;
+  /** type="number" 时的快捷预设按钮，点击填入 value */
+  presets?: Array<{ label: string; value: number }>;
 }
 const ttl = (key: keyof typeof SETTING_TTL_LIMITS, label: string, help: string): SettingField => ({ key, label, type: "number", ...SETTING_TTL_LIMITS[key], help });
 
@@ -109,6 +111,13 @@ export const SETTINGS_GROUPS = {
         min: STATUS_PROBE_INTERVAL_MIN_SEC,
         max: STATUS_PROBE_INTERVAL_MAX_SEC,
         help: `范围 ${STATUS_PROBE_INTERVAL_MIN_SEC}–${STATUS_PROBE_INTERVAL_MAX_SEC} 秒`,
+        presets: [
+          { label: "5 分钟", value: 300 },
+          { label: "30 分钟", value: 1800 },
+          { label: "1 小时", value: 3600 },
+          { label: "6 小时", value: 21600 },
+          { label: "1 天", value: 86400 },
+        ],
       },
     ],
   },

@@ -120,7 +120,7 @@ export function SettingsManager({ group = "playback" }: { group?: SettingsGroup 
     else void load();
   };
 
-  const setFieldValue = (key: string, value: string) => {
+  const setFieldValue = (key: string, value: string | number) => {
     form.setFieldValue(key, value);
     setValues((current) => ({ ...current, [key]: value }));
     setSaved(false);
@@ -178,7 +178,27 @@ export function SettingsManager({ group = "playback" }: { group?: SettingsGroup 
       );
     }
     if (field.type === "number") {
-      return <InputNumber min={field.min} max={field.max} precision={0} placeholder="留空回退环境变量或默认值" style={{ width: "100%" }} />;
+      const input = <InputNumber min={field.min} max={field.max} precision={0} placeholder="留空回退环境变量或默认值" style={{ width: "100%" }} />;
+      if (!field.presets?.length) return input;
+      const currentValue = values[field.key];
+      return (
+        <Space direction="vertical" size={8} style={{ width: "100%" }}>
+          {input}
+          <Space wrap size={8}>
+            {field.presets.map((preset) => (
+              <Button
+                key={preset.value}
+                size="small"
+                type={currentValue !== "" && currentValue != null && Number(currentValue) === preset.value ? "primary" : "default"}
+                disabled={disabled}
+                onClick={() => setFieldValue(field.key, preset.value)}
+              >
+                {preset.label}
+              </Button>
+            ))}
+          </Space>
+        </Space>
+      );
     }
     if (field.type === "boolean") {
       return <Select options={[{ value: "true", label: "启用" }, { value: "false", label: "关闭" }, { value: "", label: "回退环境变量或默认值" }]} />;

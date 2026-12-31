@@ -82,40 +82,28 @@ function uptimePercent(samples: StatusProbeSample[], now: number): number | null
   return (ok / recent.length) * 100;
 }
 
-/** 每行 50 格 × 4 行覆盖最近 24 小时，每格固定对应一个时间槽 */
+/** 最近 24 小时内有探测数据就连续展示，每行最多 50 格、最多 4 行（共 200 次），最新在前 */
 const HISTORY_ROW_MAX_BLOCKS = 50;
 const HISTORY_SPAN_MS = 24 * 3_600_000;
 const HISTORY_ROWS = 4;
-/** 每行覆盖 6 小时：最近 24 小时拆成 4 行 */
-const HISTORY_ROW_MS = HISTORY_SPAN_MS / HISTORY_ROWS;
-const HISTORY_SLOT_MS = HISTORY_ROW_MS / HISTORY_ROW_MAX_BLOCKS;
 const BLOCK_SIZE = 9;
 const BLOCK_GAP = 2;
 
-/** 行按时间倒序（第 1 行最近 6 小时），行内最新在前；同一时间槽多次探测取最新一条 */
-export function buildHistorySlots(
+/** 不按固定时间槽切分，直接把最近 24 小时的样本按时间倒序依次填入格子 */
+export function buildHistoryRows(
   samples: StatusProbeSample[],
   now: number,
-): Array<Array<StatusProbeSample | null>> {
+): StatusProbeSample[][] {
   const cutoff = now - HISTORY_SPAN_MS;
-  const slots: Array<Array<StatusProbeSample | null>> = Array.from(
-    { length: HISTORY_ROWS },
-    () => Array.from({ length: HISTORY_ROW_MAX_BLOCKS }, () => null),
-  );
   const recent = samples
     .filter((s) => s.at >= cutoff && s.at <= now + 60_000)
-    .sort((a, b) => a.at - b.at);
-  for (const sample of recent) {
-    const ago = Math.max(0, now - sample.at);
-    const row = Math.min(HISTORY_ROWS - 1, Math.floor(ago / HISTORY_ROW_MS));
-    const rowEnd = now - row * HISTORY_ROW_MS;
-    const slot = Math.min(
-      HISTORY_ROW_MAX_BLOCKS - 1,
-      Math.max(0, Math.floor((rowEnd - sample.at) / HISTORY_SLOT_MS)),
-    );
-    slots[row][slot] = sample;
+    .sort((a, b) => b.at - a.at)
+    .slice(0, HISTORY_ROWS * HISTORY_ROW_MAX_BLOCKS);
+  const rows: StatusProbeSample[][] = [];
+  for (let i = 0; i < recent.length; i += HISTORY_ROW_MAX_BLOCKS) {
+    rows.push(recent.slice(i, i + HISTORY_ROW_MAX_BLOCKS));
   }
-  return slots;
+  return rows;
 }
 
 function HistoryBlocks({
@@ -125,23 +113,23 @@ function HistoryBlocks({
   samples: StatusProbeSample[];
   now: number;
 }) {
-  const rowSlots = buildHistorySlots(samples, now);
-  const rowAxis = rowSlots.map((_, row) => {
-    const end = now - row * HISTORY_ROW_MS;
-    const start = end - HISTORY_ROW_MS;
-    return {
-      label: fmtAxisTime(start),
-      tip: `${fmtTime(start)} ~ ${fmtTime(end)}`,
-    };
-  });
+  const rows = buildHistoryRows(samples, now);
+  if (!rows.length) {
+    return (
+      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+        暂无探测记录
+      </Typography.Text>
+    );
+  }
   return (
     <div>
-      <div style={{ display: "grid", gridTemplateColumns: "max-content max-content", rowGap: 4, columnGap: 8 }}>
-        {rowSlots.map((slots, row) => {
-          const axis = rowAxis[row];
+      <div style={{ display: "grid", gridTemplateColumns: "max-content max-content", rowGap: 6, columnGap: 8, alignItems: "center" }}>
+        {rows.map((rowSamples, row) => {
+          const newest = rowSamples[0].at;
+          const oldest = rowSamples[rowSamples.length - 1].at;
           return (
             <div key={row} style={{ display: "contents" }}>
-              <Tooltip title={axis.tip}>
+              <Tooltip title={`${fmtTime(oldest)} ~ ${fmtTime(newest)}`}>
                 <div
                   style={{
                     height: BLOCK_SIZE,
@@ -153,7 +141,7 @@ function HistoryBlocks({
                     fontVariantNumeric: "tabular-nums",
                   }}
                 >
-                  {axis.label}
+                  {fmtAxisTime(newest)}
                 </div>
               </Tooltip>
               <div
@@ -163,21 +151,7 @@ function HistoryBlocks({
                   gap: BLOCK_GAP,
                 }}
               >
-                {slots.map((sample, index) => {
-                  if (!sample) {
-                    return (
-                      <Tooltip key={`empty-${index}`} title="未探测">
-                        <div
-                          style={{
-                            width: BLOCK_SIZE,
-                            height: BLOCK_SIZE,
-                            borderRadius: 2,
-                            background: "rgba(128, 128, 128, 0.22)",
-                          }}
-                        />
-                      </Tooltip>
-                    );
-                  }
+                {rowSamples.map((sample, index) => {
                   const detail = sample.ok
                     ? sample.latency_ms !== null
                       ? `正常 · ${sample.latency_ms} ms`
@@ -216,7 +190,6 @@ function HistoryBlocks({
         {[
           { color: "#52c41a", label: "正常" },
           { color: "#ff4d4f", label: "不可用" },
-          { color: "rgba(128, 128, 128, 0.22)", label: "未探测" },
         ].map((item) => (
           <span key={item.label} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
             <span

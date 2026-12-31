@@ -171,7 +171,6 @@ export const SETTINGS_GROUPS = {
           { label: "6 小时", value: 21600 },
           { label: "1 天", value: 86400 },
         ],
-        visibleWhen: (v) => v.status_probe_enabled !== "false",
       },
     ],
     sections: [

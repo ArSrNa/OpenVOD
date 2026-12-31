@@ -83,6 +83,7 @@ export function AdminPasswordCard() {
                         form={form}
                         layout="horizontal"
                         labelAlign="left"
+                        colon={false}
                         labelCol={{ xs: { span: 24 }, sm: { span: 8 }, md: { span: 7 }, lg: { span: 6 }, xl: { span: 5 } }}
                         wrapperCol={{ xs: { span: 24 }, sm: { span: 16 }, md: { span: 17 }, lg: { span: 18 }, xl: { span: 19 } }}
                         requiredMark={false}

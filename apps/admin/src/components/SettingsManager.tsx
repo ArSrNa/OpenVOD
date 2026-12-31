@@ -45,6 +45,54 @@ function changedValues(
   return changes;
 }
 
+function NumberSettingInput({
+  value,
+  onChange,
+  min,
+  max,
+  presets,
+  disabled,
+}: {
+  value?: string | number | null;
+  onChange?: (v: number | string | null) => void;
+  min?: number;
+  max?: number;
+  presets?: Array<{ label: string; value: number }>;
+  disabled?: boolean;
+}) {
+  const input = (
+    <InputNumber
+      min={min}
+      max={max}
+      precision={0}
+      placeholder="留空回退环境变量或默认值"
+      value={value ?? ""}
+      onChange={(next) => onChange?.(next ?? "")}
+      disabled={disabled}
+      style={{ width: "100%", maxWidth: presets?.length ? 560 : 280 }}
+    />
+  );
+  if (!presets?.length) return input;
+  return (
+    <div style={{ maxWidth: 560 }}>
+      {input}
+      <Space wrap size={8} style={{ marginTop: 8 }}>
+        {presets.map((preset) => (
+          <Button
+            key={preset.value}
+            size="small"
+            type={value !== "" && value != null && Number(value) === preset.value ? "primary" : "default"}
+            disabled={disabled}
+            onClick={() => onChange?.(preset.value)}
+          >
+            {preset.label}
+          </Button>
+        ))}
+      </Space>
+    </div>
+  );
+}
+
 /** Switch 接 Form.Item 的字符串值模型（"true" / "false" / ""），避免表单注入 value 覆盖 checked */
 function BooleanSettingInput({ value, onChange, disabled }: { value?: string | number | null; onChange?: (v: string) => void; disabled?: boolean }) {
   return (
@@ -217,52 +265,28 @@ export function SettingsManager({ group = "playback" }: { group?: SettingsGroup 
           autoComplete="new-password"
           placeholder={current.configured ? "已配置，留空表示不修改" : "未配置，请输入"}
           disabled={disabled || clearedSecrets.has(field.key)}
+          style={{ maxWidth: 560 }}
         />
       );
     }
     if (field.type === "number") {
-      const input = <InputNumber min={field.min} max={field.max} precision={0} placeholder="留空回退环境变量或默认值" style={{ width: "100%" }} />;
-      if (!field.presets?.length) return <div style={{ maxWidth: 280 }}>{input}</div>;
-      const currentValue = values[field.key];
-      return (
-        <div style={{ maxWidth: 560 }}>
-          {input}
-          <Space wrap size={8} style={{ marginTop: 8 }}>
-            {field.presets.map((preset) => (
-              <Button
-                key={preset.value}
-                size="small"
-                type={currentValue !== "" && currentValue != null && Number(currentValue) === preset.value ? "primary" : "default"}
-                disabled={disabled}
-                onClick={() => setFieldValue(field.key, preset.value)}
-              >
-                {preset.label}
-              </Button>
-            ))}
-          </Space>
-        </div>
-      );
+      return <NumberSettingInput min={field.min} max={field.max} presets={field.presets} />;
     }
     if (field.type === "boolean") {
-      return <BooleanSettingInput disabled={disabled} />;
+      return <BooleanSettingInput />;
     }
     if (field.type === "enum") {
       return (
-        <div style={{ maxWidth: 560 }}>
-          <Select
-            options={[
-              ...(field.options ?? []),
-              { value: "", label: "回退环境变量或默认值" },
-            ]}
-          />
-        </div>
+        <Select
+          style={{ maxWidth: 560 }}
+          options={[
+            ...(field.options ?? []),
+            { value: "", label: "回退环境变量或默认值" },
+          ]}
+        />
       );
     }
-    return (
-      <div style={{ maxWidth: 560 }}>
-        <Input placeholder={field.placeholder ?? "留空回退环境变量或默认值"} allowClear autoComplete="off" />
-      </div>
-    );
+    return <Input placeholder={field.placeholder ?? "留空回退环境变量或默认值"} allowClear autoComplete="off" style={{ maxWidth: 560 }} />;
   };
 
   const renderSectionAlert = (section: SettingsSection) => {
@@ -418,6 +442,7 @@ export function SettingsManager({ group = "playback" }: { group?: SettingsGroup 
           form={form}
           layout="horizontal"
           labelAlign="left"
+          colon={false}
           labelCol={LABEL_COL}
           wrapperCol={WRAPPER_COL}
           disabled={disabled}

@@ -1,20 +1,29 @@
 "use client";
 
-import { CopyOutlined, RobotOutlined, ReloadOutlined, SaveOutlined } from "@ant-design/icons";
-import { Alert, Button, Card, Form, Input, InputNumber, Modal, Select, Space, Tag, Typography } from "antd";
+import { CopyOutlined, ReloadOutlined, RobotOutlined, SaveOutlined, UndoOutlined } from "@ant-design/icons";
+import { Alert, App as AntApp, Badge, Button, Card, Form, Input, InputNumber, Modal, Select, Space, Switch, Tag, theme, Tooltip, Typography } from "antd";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { buildCustomSignerPrompt } from "@/lib/custom-signer-prompt";
 import {
   SETTINGS_GROUPS,
   type SettingField,
+  type SettingFormValues,
   type SettingsEditorResponse,
   type SettingsGroup,
+  type SettingsSection,
 } from "@/lib/settings-fields";
 
-type FormValues = Record<string, string | number | null | undefined>;
-type Confirmation = { kind: "reload" } | { kind: "clear-secret"; field: SettingField } | null;
+type FormValues = SettingFormValues;
+type SnapshotField = SettingsEditorResponse["fields"][number];
+type Confirmation = { kind: "reload" } | { kind: "discard" } | { kind: "clear-secret"; field: SettingField } | null;
 
-const SOURCE_LABELS = { db: "控制台", env: "环境变量", default: "默认值" };
+const SOURCE_LABELS = { db: "控制台", env: "环境变量", default: "默认值" } as const;
+const LABEL_COL = { xs: { span: 24 }, sm: { span: 8 }, md: { span: 7 }, lg: { span: 6 }, xl: { span: 5 } };
+const WRAPPER_COL = { xs: { span: 24 }, sm: { span: 16 }, md: { span: 17 }, lg: { span: 18 }, xl: { span: 19 } };
+
+function snapshotValues(snapshot: SettingsEditorResponse): FormValues {
+  return Object.fromEntries(snapshot.fields.map((field) => [field.key, field.secret ? "" : field.value ?? ""]));
+}
 
 function changedValues(
   snapshot: SettingsEditorResponse | null,
@@ -36,9 +45,24 @@ function changedValues(
   return changes;
 }
 
+/** Switch 接 Form.Item 的字符串值模型（"true" / "false" / ""），避免表单注入 value 覆盖 checked */
+function BooleanSettingInput({ value, onChange, disabled }: { value?: string | number | null; onChange?: (v: string) => void; disabled?: boolean }) {
+  return (
+    <Switch
+      checked={String(value ?? "") === "true"}
+      checkedChildren="启用"
+      unCheckedChildren="关闭"
+      disabled={disabled}
+      onChange={(checked) => onChange?.(checked ? "true" : "false")}
+    />
+  );
+}
+
 export function SettingsManager({ group = "playback" }: { group?: SettingsGroup }) {
   const definition = SETTINGS_GROUPS[group];
-  const fields: SettingField[] = definition.fields;
+  const fieldMap = new Map<string, SettingField>(definition.fields.map((field) => [field.key, field]));
+  const { message } = AntApp.useApp();
+  const { token } = theme.useToken();
   const [form] = Form.useForm<FormValues>();
   const [snapshot, setSnapshot] = useState<SettingsEditorResponse | null>(null);
   const [values, setValues] = useState<FormValues>({});
@@ -48,16 +72,15 @@ export function SettingsManager({ group = "playback" }: { group?: SettingsGroup 
   const [loadError, setLoadError] = useState("");
   const [saveError, setSaveError] = useState("");
   const [conflict, setConflict] = useState(false);
-  const [saved, setSaved] = useState(false);
   const [confirmation, setConfirmation] = useState<Confirmation>(null);
   const loadController = useRef<AbortController | null>(null);
-  // 自定义签名提供者（ADR-0019）：提示词弹窗（仅 storage 组）
+  // 自定义签名提供者（ADR-0019）：提示词弹窗（仅 delivery 组 custom 模式）
   const [promptOpen, setPromptOpen] = useState(false);
   const [promptProvider, setPromptProvider] = useState("custom");
   const [promptNotes, setPromptNotes] = useState("");
 
   const applySnapshot = useCallback((next: SettingsEditorResponse) => {
-    const nextValues = Object.fromEntries(next.fields.map((field) => [field.key, field.secret ? "" : field.value ?? ""]));
+    const nextValues = snapshotValues(next);
     setSnapshot(next);
     setValues(nextValues);
     setClearedSecrets(new Set());
@@ -67,7 +90,7 @@ export function SettingsManager({ group = "playback" }: { group?: SettingsGroup 
 
   useEffect(() => {
     // 首次加载完成后 Form 才挂载，避免向尚未连接的 useForm 实例写值。
-    if (snapshot) form.setFieldsValue(Object.fromEntries(snapshot.fields.map((field) => [field.key, field.secret ? "" : field.value ?? ""])));
+    if (snapshot) form.setFieldsValue(snapshotValues(snapshot));
   }, [form, snapshot]);
 
   const load = useCallback(async () => {
@@ -86,7 +109,6 @@ export function SettingsManager({ group = "playback" }: { group?: SettingsGroup 
         throw new Error(body?.error?.message ?? "加载系统设置失败");
       }
       applySnapshot(body);
-      setSaved(false);
     } catch (error) {
       if (!controller.signal.aborted) {
         setLoadError(error instanceof Error ? error.message : "加载系统设置失败，请检查网络后重试");
@@ -123,16 +145,36 @@ export function SettingsManager({ group = "playback" }: { group?: SettingsGroup 
   const setFieldValue = (key: string, value: string | number) => {
     form.setFieldValue(key, value);
     setValues((current) => ({ ...current, [key]: value }));
-    setSaved(false);
   };
 
-  const save = async (submitted: FormValues) => {
+  const resetField = (field: SettingField) => {
+    const snapField = snapshot?.fields.find((entry) => entry.key === field.key);
+    const next = field.type === "secret" ? "" : snapField?.value ?? "";
+    form.setFieldValue(field.key, next);
+    setValues((current) => ({ ...current, [field.key]: next }));
+    setClearedSecrets((current) => {
+      const nextSet = new Set(current);
+      nextSet.delete(field.key);
+      return nextSet;
+    });
+  };
+
+  const discardChanges = () => {
+    if (!snapshot) return;
+    const nextValues = snapshotValues(snapshot);
+    form.setFieldsValue(nextValues);
+    setValues(nextValues);
+    setClearedSecrets(new Set());
+  };
+
+  const save = async () => {
     if (!snapshot || conflict) return;
-    const updates = changedValues(snapshot, submitted, clearedSecrets);
+    // 条件收起的字段草稿一并计入，保证保存结果与底部未保存计数一致
+    const currentValues: FormValues = { ...values, ...form.getFieldsValue(true) };
+    const updates = changedValues(snapshot, currentValues, clearedSecrets);
     if (!Object.keys(updates).length) return;
     setSaving(true);
     setSaveError("");
-    setSaved(false);
     try {
       const response = await fetch("/api/admin/settings", {
         method: "PUT",
@@ -149,7 +191,7 @@ export function SettingsManager({ group = "playback" }: { group?: SettingsGroup 
         throw new Error(body?.error?.message ?? "保存系统设置失败");
       }
       applySnapshot(body);
-      setSaved(true);
+      void message.success("设置已保存");
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : "保存失败，请检查网络后重试");
     } finally {
@@ -159,6 +201,7 @@ export function SettingsManager({ group = "playback" }: { group?: SettingsGroup 
 
   const confirmAction = () => {
     if (confirmation?.kind === "reload") void load();
+    if (confirmation?.kind === "discard") discardChanges();
     if (confirmation?.kind === "clear-secret") {
       const key = confirmation.field.key;
       setFieldValue(key, "");
@@ -167,24 +210,24 @@ export function SettingsManager({ group = "playback" }: { group?: SettingsGroup 
     setConfirmation(null);
   };
 
-  const renderInput = (field: SettingField) => {
+  const renderInput = (field: SettingField, current: SnapshotField) => {
     if (field.type === "secret") {
       return (
         <Input.Password
           autoComplete="new-password"
-          placeholder="留空表示不修改"
+          placeholder={current.configured ? "已配置，留空表示不修改" : "未配置，请输入"}
           disabled={disabled || clearedSecrets.has(field.key)}
         />
       );
     }
     if (field.type === "number") {
       const input = <InputNumber min={field.min} max={field.max} precision={0} placeholder="留空回退环境变量或默认值" style={{ width: "100%" }} />;
-      if (!field.presets?.length) return input;
+      if (!field.presets?.length) return <div style={{ maxWidth: 280 }}>{input}</div>;
       const currentValue = values[field.key];
       return (
-        <Space direction="vertical" size={8} style={{ width: "100%" }}>
+        <div style={{ maxWidth: 560 }}>
           {input}
-          <Space wrap size={8}>
+          <Space wrap size={8} style={{ marginTop: 8 }}>
             {field.presets.map((preset) => (
               <Button
                 key={preset.value}
@@ -197,141 +240,287 @@ export function SettingsManager({ group = "playback" }: { group?: SettingsGroup 
               </Button>
             ))}
           </Space>
-        </Space>
+        </div>
       );
     }
     if (field.type === "boolean") {
-      return <Select options={[{ value: "true", label: "启用" }, { value: "false", label: "关闭" }, { value: "", label: "回退环境变量或默认值" }]} />;
+      return <BooleanSettingInput disabled={disabled} />;
     }
     if (field.type === "enum") {
       return (
-        <Select
-          options={[
-            ...(field.options ?? []),
-            { value: "", label: "回退环境变量或默认值" },
-          ]}
+        <div style={{ maxWidth: 560 }}>
+          <Select
+            options={[
+              ...(field.options ?? []),
+              { value: "", label: "回退环境变量或默认值" },
+            ]}
+          />
+        </div>
+      );
+    }
+    return (
+      <div style={{ maxWidth: 560 }}>
+        <Input placeholder={field.placeholder ?? "留空回退环境变量或默认值"} allowClear autoComplete="off" />
+      </div>
+    );
+  };
+
+  const renderSectionAlert = (section: SettingsSection) => {
+    if (section.key === "mode" && group === "worker" && String(values["transcode_mode"] ?? "") === "local") {
+      return (
+        <Alert
+          type="info"
+          showIcon
+          message="已选择本机转码"
+          description="任务由当前管理端执行，不需要 Worker；管理端要留足临时磁盘，且只保留一个实例。"
+          style={{ marginBottom: 20 }}
         />
       );
     }
-    return <Input placeholder={field.placeholder ?? "留空回退环境变量或默认值"} allowClear autoComplete="off" />;
+    if (section.key === "custom-signer" && group === "delivery" && String(values["storage_sign_mode"] ?? "") === "custom") {
+      return (
+        <Alert
+          type="warning"
+          showIcon
+          message="已选择自定义签名提供者"
+          description="需先实现并注册签名算法再重新部署，否则签名请求会报错。"
+          action={
+            <Button size="small" icon={<RobotOutlined />} onClick={() => {
+              setPromptProvider(String(values["storage_custom_signer"] ?? "") || "custom");
+              setPromptOpen(true);
+            }}>生成 Agent 提示词</Button>
+          }
+          style={{ marginBottom: 20 }}
+        />
+      );
+    }
+    if (section.key === "cdn-auth" && group === "delivery") {
+      return (
+        <Alert
+          type="info"
+          showIcon
+          message="切换前先配好 CDN"
+          description="CDN 控制台要开私有回源与 Token 鉴权，鉴权方式、密钥、有效时长要和本页一致，缓存时间不超过签名窗口；否则链接全部被拒。"
+          style={{ marginBottom: 20 }}
+        />
+      );
+    }
+    return null;
   };
 
+  const renderField = (field: SettingField) => {
+    const current = snapshot?.fields.find((entry) => entry.key === field.key);
+    if (!current) return null;
+    const changed = Object.hasOwn(changes, field.key);
+    const clearing = clearedSecrets.has(field.key);
+    return (
+      <Form.Item
+        key={field.key}
+        name={field.key}
+        label={
+          <Space size={8}>
+            <span>{field.label}</span>
+            {changed && <Tooltip title="此项有未保存修改"><Badge status="warning" /></Tooltip>}
+          </Space>
+        }
+        rules={field.type === "number" ? [{
+          validator: (_, value) => {
+            if (value === "" || value === null || value === undefined) return Promise.resolve();
+            const number = Number(value);
+            return Number.isInteger(number) && (field.min === undefined || number >= field.min) && (field.max === undefined || number <= field.max)
+              ? Promise.resolve()
+              : Promise.reject(new Error(`请输入 ${field.min}–${field.max} 的整数`));
+          },
+        }] : undefined}
+        extra={
+          <div>
+            {field.help && <div>{field.help}</div>}
+            {clearing && (
+              <div style={{ marginTop: 6 }}>
+                <Space wrap size={8}>
+                  <Typography.Text type="warning">保存后会删掉控制台里的密钥，改用环境变量。</Typography.Text>
+                  <Button size="small" type="link" style={{ padding: 0, height: "auto" }} disabled={disabled} onClick={() => resetField(field)}>取消清除</Button>
+                </Space>
+              </div>
+            )}
+            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, marginTop: 6 }}>
+              <Tag color={current.source === "db" ? "blue" : undefined} style={{ marginInlineEnd: 0 }}>
+                {SOURCE_LABELS[current.source]}
+              </Tag>
+              {current.secret && (
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  {current.configured ? "已配置" : "未配置"}
+                </Typography.Text>
+              )}
+              {changed && (
+                <Tag color="orange" style={{ marginInlineEnd: 0 }}>
+                  {changes[field.key] === "" ? "保存后回退" : "未保存"}
+                </Tag>
+              )}
+              {changed && (
+                <Button type="link" size="small" disabled={disabled} style={{ padding: 0, height: "auto" }} onClick={() => resetField(field)}>
+                  撤销此项修改
+                </Button>
+              )}
+              {!clearing && current.overridden && (
+                <Button
+                  type="link"
+                  size="small"
+                  disabled={disabled}
+                  style={{ padding: 0, height: "auto" }}
+                  onClick={() => field.type === "secret" ? setConfirmation({ kind: "clear-secret", field }) : setFieldValue(field.key, "")}
+                >
+                  移除控制台配置
+                </Button>
+              )}
+            </div>
+          </div>
+        }
+      >
+        {renderInput(field, current)}
+      </Form.Item>
+    );
+  };
+
+  const sections: SettingsSection[] = definition.sections;
+  const visibleSections = sections.filter((section) => !section.visibleWhen || section.visibleWhen(values));
+
   return (
-    <Card
-      title={definition.title}
-      loading={loading && !snapshot}
-      extra={<Button icon={<ReloadOutlined />} onClick={reload} loading={loading} disabled={saving}>重新加载</Button>}
-    >
-      <div style={{ maxWidth: 720 }}>
-        {loadError && <Alert type="error" showIcon message={loadError} action={<Button size="small" onClick={reload} disabled={disabled}>重试</Button>} style={{ marginBottom: 24 }} />}
-        {saveError && <Alert type={conflict ? "warning" : "error"} showIcon message={saveError} action={conflict ? <Button size="small" onClick={reload} disabled={disabled}>重新加载</Button> : undefined} style={{ marginBottom: 24 }} />}
-        {saved && <Alert type="success" showIcon message="设置已保存" style={{ marginBottom: 24 }} />}
-        {group === "worker" && String(values["transcode_mode"] ?? "") === "local" && (
-          <Alert
-            type="info"
-            showIcon
-            message="已选择本机转码"
-            description="任务由当前管理端执行，不需要 Worker；管理端要留足临时磁盘，且只保留一个实例。"
-            style={{ marginBottom: 24 }}
-          />
-        )}
-        {group === "delivery" && String(values["storage_sign_mode"] ?? "") === "custom" && (
-          <Alert
-            type="warning"
-            showIcon
-            message="已选择自定义签名提供者"
-            description="需先实现并注册签名算法再重新部署，否则签名请求会报错。"
-            action={
-              <Button size="small" icon={<RobotOutlined />} onClick={() => {
-                setPromptProvider(String(values["storage_custom_signer"] ?? "") || "custom");
-                setPromptOpen(true);
-              }}>生成 Agent 提示词</Button>
-            }
-            style={{ marginBottom: 24 }}
-          />
-        )}
-        {group === "delivery" && String(values["storage_sign_mode"] ?? "") === "cdn_url_auth" && (
-          <Alert
-            type="info"
-            showIcon
-            message="切换前先配好 CDN"
-            description="CDN 控制台要开私有回源与 Token 鉴权，鉴权方式、密钥、有效时长要和本页一致，缓存时间不超过签名窗口；否则链接全部被拒。"
-            style={{ marginBottom: 24 }}
-          />
-        )}
-        {snapshot && (
-          <>
-            <Form<FormValues>
-              form={form}
-              layout="vertical"
-              disabled={disabled}
-              onFinish={save}
-              onValuesChange={(changed: FormValues, all: FormValues) => {
-                setValues(all);
-                setSaved(false);
-                setClearedSecrets((current) => {
-                  const next = new Set(current);
-                  for (const [key, value] of Object.entries(changed)) {
-                    if (String(value ?? "") !== "") next.delete(key);
-                  }
-                  return next;
-                });
-              }}
-              requiredMark={false}
-              scrollToFirstError
-            >
-              {fields.map((field) => {
-                const current = snapshot.fields.find((entry) => entry.key === field.key);
-                if (!current) return null;
-                const changed = Object.hasOwn(changes, field.key);
-                const clearing = clearedSecrets.has(field.key);
-                return (
-                  <Form.Item
-                    key={field.key}
-                    name={field.key}
-                    label={<Space wrap><span>{field.label}</span><Tag color={current.source === "db" ? "blue" : undefined}>{SOURCE_LABELS[current.source]}</Tag>{current.secret && <Tag color={current.configured ? "green" : undefined}>{current.configured ? "已配置" : "未配置"}</Tag>}{changed && <Tag color="orange">{changes[field.key] === "" ? "保存后回退" : "未保存"}</Tag>}</Space>}
-                    rules={field.type === "number" ? [{
-                      validator: (_, value) => {
-                        if (value === "" || value === null || value === undefined) return Promise.resolve();
-                        const number = Number(value);
-                        return Number.isInteger(number) && (field.min === undefined || number >= field.min) && (field.max === undefined || number <= field.max)
-                          ? Promise.resolve()
-                          : Promise.reject(new Error(`请输入 ${field.min}–${field.max} 的整数`));
-                      },
-                    }] : undefined}
-                    extra={
-                      <>
-                        {field.help && <div>{field.help}</div>}
-                        {clearing ? (
-                          <Space wrap><Typography.Text type="warning">保存后会删掉控制台里的密钥，改用环境变量。</Typography.Text><Button size="small" type="link" disabled={disabled} onClick={() => setClearedSecrets((previous) => { const next = new Set(previous); next.delete(field.key); return next; })}>取消清除</Button></Space>
-                        ) : current.overridden ? (
-                          <Button size="small" type="link" disabled={disabled} onClick={() => field.type === "secret" ? setConfirmation({ kind: "clear-secret", field }) : setFieldValue(field.key, "")}>移除控制台配置</Button>
-                        ) : null}
-                      </>
-                    }
-                  >
-                    {renderInput(field)}
-                  </Form.Item>
-                );
-              })}
-              <Space wrap>
-                <Button type="primary" htmlType="submit" icon={<SaveOutlined />} loading={saving} disabled={loading || !changeCount || conflict}>保存设置</Button>
-                <Typography.Text type={changeCount ? "warning" : "secondary"}>{changeCount ? `${changeCount} 项修改尚未保存` : "暂无未保存修改"}</Typography.Text>
-              </Space>
-            </Form>
-          </>
-        )}
-      </div>
+    <div style={{ width: "100%", maxWidth: group === "login" ? undefined : 1080 }}>
+      {(loadError || saveError) && (
+        <Space direction="vertical" size={12} style={{ width: "100%", marginBottom: 16 }}>
+          {loadError && (
+            <Alert
+              type="error"
+              showIcon
+              message={loadError}
+              action={<Button size="small" onClick={reload} disabled={disabled}>重试</Button>}
+            />
+          )}
+          {saveError && (
+            <Alert
+              type={conflict ? "warning" : "error"}
+              showIcon
+              message={saveError}
+              action={conflict ? <Button size="small" onClick={reload} disabled={disabled}>重新加载</Button> : undefined}
+            />
+          )}
+        </Space>
+      )}
+
+      {loading && !snapshot ? (
+        <Space direction="vertical" size={16} style={{ width: "100%" }}>
+          <Card loading />
+          <Card loading />
+        </Space>
+      ) : snapshot ? (
+        <Form<FormValues>
+          form={form}
+          layout="horizontal"
+          labelAlign="left"
+          labelCol={LABEL_COL}
+          wrapperCol={WRAPPER_COL}
+          disabled={disabled}
+          onFinish={() => void save()}
+          onValuesChange={(changed: FormValues) => {
+            setValues((current) => ({ ...current, ...form.getFieldsValue(true) }));
+            setClearedSecrets((current) => {
+              if (!current.size) return current;
+              const next = new Set(current);
+              for (const [key, value] of Object.entries(changed)) {
+                if (String(value ?? "") !== "") next.delete(key);
+              }
+              return next;
+            });
+          }}
+          requiredMark={false}
+          scrollToFirstError
+        >
+          <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+            {visibleSections.map((section) => (
+              <Card key={section.key} title={section.title} className="settings-section-card">
+                {renderSectionAlert(section)}
+                {section.fields
+                  .map((key) => fieldMap.get(key))
+                  .filter((field): field is SettingField => Boolean(field))
+                  .filter((field) => !field.visibleWhen || field.visibleWhen(values))
+                  .map(renderField)}
+              </Card>
+            ))}
+          </div>
+
+          <div
+            style={{
+              position: "sticky",
+              bottom: 16,
+              zIndex: 20,
+              marginTop: 16,
+              padding: "12px 20px",
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+              background: token.colorBgContainer,
+              border: `1px solid ${changeCount ? token.colorWarningBorder : token.colorBorderSecondary}`,
+              borderRadius: token.borderRadiusLG,
+              boxShadow: token.boxShadowSecondary,
+            }}
+          >
+            <Typography.Text type={changeCount ? "warning" : "secondary"}>
+              {changeCount ? `${changeCount} 项修改尚未保存` : "暂无未保存修改"}
+            </Typography.Text>
+            <Space wrap>
+              <Button icon={<ReloadOutlined />} onClick={reload} loading={loading} disabled={saving}>
+                重新加载
+              </Button>
+              <Button
+                icon={<UndoOutlined />}
+                disabled={!changeCount || disabled}
+                onClick={() => setConfirmation({ kind: "discard" })}
+              >
+                放弃修改
+              </Button>
+              <Button
+                type="primary"
+                icon={<SaveOutlined />}
+                loading={saving}
+                disabled={loading || !changeCount || conflict}
+                onClick={() => form.submit()}
+              >
+                保存设置
+              </Button>
+            </Space>
+          </div>
+        </Form>
+      ) : null}
+
       <Modal
         open={confirmation !== null}
-        title={confirmation?.kind === "clear-secret" ? `移除${confirmation.field.label}的控制台配置？` : "重新加载并放弃草稿？"}
+        title={
+          confirmation?.kind === "clear-secret"
+            ? `移除${confirmation.field.label}的控制台配置？`
+            : confirmation?.kind === "discard"
+              ? "放弃所有未保存修改？"
+              : "重新加载并放弃草稿？"
+        }
         onOk={confirmAction}
         onCancel={() => setConfirmation(null)}
-        okText={confirmation?.kind === "clear-secret" ? "确认移除" : "放弃草稿并加载"}
+        okText={
+          confirmation?.kind === "clear-secret"
+            ? "确认移除"
+            : confirmation?.kind === "discard"
+              ? "放弃修改"
+              : "放弃草稿并加载"
+        }
         cancelText="保留当前内容"
         okButtonProps={{ danger: true }}
       >
-        {confirmation?.kind === "clear-secret" ? "保存后改用环境变量里的值；环境变量也没配，依赖它的功能会不可用。" : "未保存的修改会被最新配置覆盖。"}
+        {confirmation?.kind === "clear-secret"
+          ? "保存后改用环境变量里的值；环境变量也没配，依赖它的功能会不可用。"
+          : confirmation?.kind === "discard"
+            ? "所有未保存的修改都会恢复为当前已生效的值。"
+            : "未保存的修改会被最新配置覆盖。"}
       </Modal>
       <Modal
         open={promptOpen}
@@ -379,6 +568,6 @@ export function SettingsManager({ group = "playback" }: { group?: SettingsGroup 
           />
         </Space>
       </Modal>
-    </Card>
+    </div>
   );
 }

@@ -66,7 +66,7 @@ export function AdminPasswordCard() {
     };
 
     return (
-        <Card title="重置登录密码" className="w-full" loading={hasCredential === null}>
+        <Card title="重置登录密码" className="settings-section-card" style={{ width: "100%" }} loading={hasCredential === null}>
             {hasCredential === false ? (
                 <Alert
                     type="info"
@@ -79,9 +79,18 @@ export function AdminPasswordCard() {
                     <Typography.Paragraph type="secondary" style={{ marginBottom: 16 }}>
                         修改成功后当前会话保持登录，其他设备的登录会话将被吊销，需用新密码重新登录。
                     </Typography.Paragraph>
-                    <Form<PasswordValues> form={form} layout="vertical" requiredMark={false} onFinish={submit} style={{ maxWidth: 420 }}>
+                    <Form<PasswordValues>
+                        form={form}
+                        layout="horizontal"
+                        labelAlign="left"
+                        labelCol={{ xs: { span: 24 }, sm: { span: 8 }, md: { span: 7 }, lg: { span: 6 }, xl: { span: 5 } }}
+                        wrapperCol={{ xs: { span: 24 }, sm: { span: 16 }, md: { span: 17 }, lg: { span: 18 }, xl: { span: 19 } }}
+                        requiredMark={false}
+                        onFinish={submit}
+                        className="settings-form"
+                    >
                         <Form.Item name="currentPassword" label="当前密码" rules={[{ required: true, message: "请输入当前密码" }]}>
-                            <Input.Password autoComplete="current-password" />
+                            <Input.Password autoComplete="current-password" style={{ maxWidth: 560 }} />
                         </Form.Item>
                         <Form.Item
                             name="newPassword"
@@ -92,7 +101,7 @@ export function AdminPasswordCard() {
                                 { max: 72, message: "密码最多 72 个字符" },
                             ]}
                         >
-                            <Input.Password placeholder="至少 8 位" maxLength={72} autoComplete="new-password" />
+                            <Input.Password placeholder="至少 8 位" maxLength={72} autoComplete="new-password" style={{ maxWidth: 560 }} />
                         </Form.Item>
                         <Form.Item
                             name="confirmPassword"
@@ -108,11 +117,16 @@ export function AdminPasswordCard() {
                                 }),
                             ]}
                         >
-                            <Input.Password placeholder="再次输入" maxLength={72} autoComplete="new-password" />
+                            <Input.Password placeholder="再次输入" maxLength={72} autoComplete="new-password" style={{ maxWidth: 560 }} />
                         </Form.Item>
-                        <Button type="primary" htmlType="submit" loading={saving}>
-                            更新密码
-                        </Button>
+                        <Form.Item
+                            wrapperCol={{ xs: { span: 24 }, sm: { offset: 8, span: 16 }, md: { offset: 7, span: 17 }, lg: { offset: 6, span: 18 }, xl: { offset: 5, span: 19 } }}
+                            style={{ marginBottom: 0 }}
+                        >
+                            <Button type="primary" htmlType="submit" loading={saving}>
+                                更新密码
+                            </Button>
+                        </Form.Item>
                     </Form>
                 </>
             )}

@@ -5,6 +5,8 @@ import {
   STATUS_PROBE_INTERVAL_MIN_SEC,
 } from "@openvod/shared";
 
+export type SettingFormValues = Record<string, string | number | null | undefined>;
+
 export interface SettingField {
   key: string;
   label: string;
@@ -18,7 +20,18 @@ export interface SettingField {
   options?: Array<{ value: string; label: string }>;
   /** type="number" 时的快捷预设按钮，点击填入 value */
   presets?: Array<{ label: string; value: number }>;
+  /** 纯前端显隐条件：隐藏只收起表单项，不清草稿值，也不影响后端 fields 全量返回 */
+  visibleWhen?: (values: SettingFormValues) => boolean;
 }
+
+export interface SettingsSection {
+  key: string;
+  title: string;
+  fields: string[];
+  visibleWhen?: (values: SettingFormValues) => boolean;
+}
+
+const cdnAuthTypeOf = (v: SettingFormValues) => String(v.storage_cdn_auth_type ?? "");
 const ttl = (key: keyof typeof SETTING_TTL_LIMITS, label: string, help: string): SettingField => ({ key, label, type: "number", ...SETTING_TTL_LIMITS[key], help });
 
 export const SETTINGS_GROUPS = {
@@ -35,6 +48,15 @@ export const SETTINGS_GROUPS = {
       { key: "delivery_preview_username", label: "控制台预览账号", type: "text", help: "管理端播放预览用的播放端账号" },
       { key: "delivery_preview_password", label: "预览账号口令", type: "secret", help: "留空表示不修改" },
     ],
+    sections: [
+      { key: "access", title: "地址与跨域", fields: ["playback_base_url", "cors_origins"] },
+      {
+        key: "ttl",
+        title: "有效期",
+        fields: ["jwt_ttl_sec", "playback_session_ttl_sec", "playback_manifest_ttl_sec", "playback_subtitle_ttl_sec", "playback_subtitle_cache_max_age_sec"],
+      },
+      { key: "preview", title: "控制台预览账号", fields: ["delivery_preview_username", "delivery_preview_password"] },
+    ],
   },
   storage: {
     title: "存储设置",
@@ -47,6 +69,10 @@ export const SETTINGS_GROUPS = {
       { key: "s3_secret_access_key", label: "Secret Access Key", type: "secret", help: "访问存储的密钥；留空表示不修改" },
       { key: "s3_force_path_style", label: "Path-style 寻址", type: "boolean", help: "桶名放路径还是放域名前；MinIO 一般开启，配错连不上存储" },
       { key: "storage_root_prefix", label: "资产根前缀", type: "text", placeholder: "openvod", help: "文件在桶内的存放目录；不能含 .. 或反斜线" },
+    ],
+    sections: [
+      { key: "bucket", title: "存储桶", fields: ["s3_endpoint", "s3_endpoint_internal", "s3_region", "s3_bucket", "storage_root_prefix", "s3_force_path_style"] },
+      { key: "credential", title: "访问凭据", fields: ["s3_access_key_id", "s3_secret_access_key"] },
     ],
   },
   delivery: {
@@ -73,12 +99,31 @@ export const SETTINGS_GROUPS = {
         ],
         help: "必须与 CDN 控制台所选方式一致，否则链接全部被拒",
       },
-      { key: "storage_cdn_auth_param", label: "鉴权参数名（方式 A）", type: "text", placeholder: "sign", help: "要和 CDN 控制台一致，1–100 位字母、数字或下划线" },
-      { key: "storage_cdn_auth_token_param", label: "签名参数名（方式 D）", type: "text", placeholder: "token", help: "不能与时间戳参数名相同" },
-      { key: "storage_cdn_auth_time_param", label: "时间戳参数名（方式 D）", type: "text", placeholder: "t", help: "方式 D 的时间戳参数名" },
+      { key: "storage_cdn_auth_param", label: "鉴权参数名（方式 A）", type: "text", placeholder: "sign", help: "要和 CDN 控制台一致，1–100 位字母、数字或下划线", visibleWhen: (v) => !cdnAuthTypeOf(v) || cdnAuthTypeOf(v) === "a" },
+      { key: "storage_cdn_auth_token_param", label: "签名参数名（方式 D）", type: "text", placeholder: "token", help: "不能与时间戳参数名相同", visibleWhen: (v) => !cdnAuthTypeOf(v) || cdnAuthTypeOf(v) === "d" },
+      { key: "storage_cdn_auth_time_param", label: "时间戳参数名（方式 D）", type: "text", placeholder: "t", help: "方式 D 的时间戳参数名", visibleWhen: (v) => !cdnAuthTypeOf(v) || cdnAuthTypeOf(v) === "d" },
       { key: "storage_cdn_auth_key", label: "CDN 边缘鉴权密钥", type: "secret", help: "要和 CDN 控制台的「Token 鉴权密钥」一致；留空表示不修改" },
       { key: "storage_cdn_auth_ttl_sec", label: "CDN 鉴权有效期（秒）", type: "number", min: 60, max: 604800, help: "要和 CDN 控制台的「有效时长」一致" },
       { key: "storage_custom_signer", label: "自定义提供者名", type: "text", placeholder: "custom", help: "代码里注册的签名器名字，对不上会报错" },
+    ],
+    sections: [
+      {
+        key: "mode",
+        title: "签名方式",
+        fields: ["storage_sign_mode", "storage_cdn_base_url"],
+      },
+      {
+        key: "cdn-auth",
+        title: "CDN 鉴权",
+        fields: ["storage_cdn_auth_type", "storage_cdn_auth_key", "storage_cdn_auth_ttl_sec", "storage_cdn_auth_param", "storage_cdn_auth_token_param", "storage_cdn_auth_time_param"],
+        visibleWhen: (v) => !v.storage_sign_mode || v.storage_sign_mode === "cdn_url_auth",
+      },
+      {
+        key: "custom-signer",
+        title: "自定义签名",
+        fields: ["storage_custom_signer"],
+        visibleWhen: (v) => v.storage_sign_mode === "custom",
+      },
     ],
   },
   login: {
@@ -87,6 +132,9 @@ export const SETTINGS_GROUPS = {
       { key: "oidc_issuer", label: "OIDC Issuer", type: "text", help: "留空只用邮箱密码登录" },
       { key: "oidc_client_id", label: "OIDC Client ID", type: "text", help: "SSO 应用在身份提供方那边的 Client ID" },
       { key: "oidc_client_secret", label: "OIDC Client Secret", type: "secret", help: "留空表示不修改" },
+    ],
+    sections: [
+      { key: "oidc", title: "OIDC 单点登录", fields: ["oidc_issuer", "oidc_client_id", "oidc_client_secret"] },
     ],
   },
   security: {
@@ -98,6 +146,11 @@ export const SETTINGS_GROUPS = {
       { key: "url_sign_key_kid", label: "播放签名密钥 ID", type: "text", help: "签名密钥的版本标识；改了已发出的播放链接会失效" },
       { key: "url_sign_key_hex", label: "播放 URL 签名密钥", type: "secret", help: "64 位十六进制（openssl rand -hex 32）；换了旧链接全部失效" },
       { key: "better_auth_secret", label: "管理端会话密钥", type: "secret", help: "至少 32 字符；换了所有管理员需重新登录" },
+    ],
+    sections: [
+      { key: "access", title: "访问与来源", fields: ["admin_base_url", "admin_trusted_origins"] },
+      { key: "session", title: "管理端会话", fields: ["admin_session_ttl_sec", "better_auth_secret"] },
+      { key: "sign", title: "播放链接签名", fields: ["url_sign_key_kid", "url_sign_key_hex"] },
     ],
   },
   probe: {
@@ -118,7 +171,11 @@ export const SETTINGS_GROUPS = {
           { label: "6 小时", value: 21600 },
           { label: "1 天", value: 86400 },
         ],
+        visibleWhen: (v) => v.status_probe_enabled !== "false",
       },
+    ],
+    sections: [
+      { key: "probe", title: "状态探测", fields: ["status_probe_enabled", "status_probe_interval_sec"] },
     ],
   },
   worker: {
@@ -141,8 +198,19 @@ export const SETTINGS_GROUPS = {
       { key: "worker_max_attempts", label: "最大尝试次数", type: "number", min: 1, max: 20, help: "一个任务最多执行几次，含第一次" },
       { key: "media_id_length", label: "媒资 ID 长度", type: "number", min: MEDIA_ID_CONFIG.minLength, max: MEDIA_ID_CONFIG.maxLength, help: "只影响之后上传的媒资，已有 ID 不变" },
     ],
+    sections: [
+      { key: "mode", title: "执行方式", fields: ["transcode_mode"] },
+      {
+        key: "notify",
+        title: "Worker 唤醒",
+        fields: ["worker_notify_url", "worker_notify_secret"],
+        visibleWhen: (v) => !v.transcode_mode || v.transcode_mode === "http",
+      },
+      { key: "queue", title: "队列与重试", fields: ["worker_poll_interval_ms", "worker_lease_ms", "worker_max_attempts"] },
+      { key: "media", title: "媒资编号", fields: ["media_id_length"] },
+    ],
   },
-} satisfies Record<string, { title: string; fields: SettingField[] }>;
+} satisfies Record<string, { title: string; fields: SettingField[]; sections: SettingsSection[] }>;
 
 export type SettingsGroup = keyof typeof SETTINGS_GROUPS;
 export interface SettingsEditorResponse {

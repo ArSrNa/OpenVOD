@@ -38,6 +38,11 @@ html[data-theme="dark"] {
   max-width: 100%;
 }
 
+/* 设置分节卡片：末行表单项不再额外留出 24px，卡片底部与内边距对齐 */
+.settings-section-card .ant-form-item:last-child {
+  margin-bottom: 0;
+}
+
 /* 状态探测卡片：lg 及以上左信息右历史，窄屏上下堆叠（StatusProbePanel） */
 .probe-service-row {
   display: grid;
